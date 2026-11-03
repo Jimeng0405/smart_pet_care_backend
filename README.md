@@ -10,7 +10,7 @@ then the app calls `POST /auth/sync` to create / update their row in the `users`
 3. `cp .env.example .env` and fill in `DATABASE_URL`
 4. Firebase console > Project settings > Service accounts > **Generate new private key**,
    save it as `serviceAccountKey.json` in this folder (it is git-ignored)
-5. `npm run db:init` to create the tables
+5. `npm run db:init` to create the tables (safe to run again , it also upgrades an older database)
 6. `npm run dev` (port 8000)
 
 ## POST /auth/sync
@@ -34,3 +34,67 @@ Body (all optional):
 | 401 | Missing / invalid / expired token |
 | 403 | Email & password account whose email is not verified |
 | 500 | Database error |
+
+## Home dashboard
+
+All routes below need `Authorization: Bearer <Firebase ID token>` and a user that has called `POST /auth/sync`.
+
+| Route | Description |
+| --- | --- |
+| `GET /pets` | The user's pets: `[{ id, name, species, breed, dob: "YYYY-MM-DD", photo_url }]` |
+| `GET /tasks?date=YYYY-MM-DD\|today&tz_offset=480&pet_id=1` | `{ date, tasks, upcoming_appointments }` |
+| `POST /tasks/complete` | Body `{ reminder_id, scheduled_for }`: tick one occurrence (adds a `reminder_logs` row) |
+| `POST /tasks/uncomplete` | Same body: untick it |
+
+- `tz_offset` is the phone's offset from UTC in minutes, so "today" is the phone's day.
+- A task is one occurrence of a reminder. Send its `scheduled_for` back when ticking
+  (`due_at` differs from it only when that occurrence was rescheduled).
+- `overdue` = due time has passed and not ticked / skipped. One-off reminders from earlier days that
+  were never ticked are carried into today as overdue; missed repeating ones are not.
+- Appointments are reminders with `type = 'appointment'`; `upcoming_appointments` holds the next 3.
+
+## Reminders
+
+Same auth as above. A reminder created for several pets is saved as **one row per pet**
+(linked by `group_id`), so each pet keeps its own ticks, history and edits.
+
+| Route | Description |
+| --- | --- |
+| `GET /reminders?pet_id=1&tz_offset=480` | Active reminders with `next_due_at` / `next_scheduled_for`, soonest first |
+| `GET /reminders/:id` | One reminder (deleted ones too) |
+| `POST /reminders` | Body below + `pet_ids: [1, 2]` → `201`, one reminder per pet |
+| `PUT /reminders/:id` | Body below (+ optional `pet_id`) → edits this pet's copy only |
+| `DELETE /reminders/:id` | Soft delete (`deleted_at`), shows in history |
+| `POST /reminders/:id/log` | `{ scheduled_for, status, rescheduled_to? }` → `reminder_logs` |
+| `GET /reminders/occurrences?from=YYYY-MM-DD&to=YYYY-MM-DD&tz_offset=480&pet_id=1` | Every occurrence in the range (max 62 days) for the calendar and local notifications |
+| `GET /reminders/history?status=completed\|missed\|deleted&tz_offset=480&pet_id=1&days=30` | Completed = done + skipped; missed = not ticked in the last `days` days; deleted reminders |
+
+Reminder body:
+
+```json
+{
+  "title": "Breakfast",
+  "type": "feeding",
+  "portion": "1 cup dry food",
+  "dose": null,
+  "notes": null,
+  "location": null,
+  "start_at": "2026-11-03T00:00:00.000Z",
+  "repeat": "weekly",
+  "repeat_days": [1, 3, 5],
+  "repeat_every": null,
+  "end_date": "2026-12-31"
+}
+```
+
+- `type`: feeding, medication, grooming, bath, nail, vaccination, deworming, walk, appointment, other
+- `repeat`: none, daily, weekly (`repeat_days`, 0 = Sun ... 6 = Sat, empty = the weekday of `start_at`),
+  monthly, interval (every `repeat_every` days). `end_date` is the last local day (inclusive).
+- Log `status`: `done`, `skipped`, `rescheduled` (moves only this occurrence to `rescheduled_to`),
+  `undo` (back to waiting; a rescheduled occurrence keeps its new time).
+- Snooze is handled on the phone (local notification), the server is not involved.
+
+### Demo data
+
+`npm run db:seed -- <email>` adds two demo pets (Milo, Luna) with reminders and appointments
+to an account that has signed in at least once. Running it again replaces them.

@@ -7,6 +7,9 @@
 const express = require('express');
 const cors = require('cors');
 const authRoutes = require('./routes/auth.routes');
+const petsRoutes = require('./routes/pets.routes');
+const tasksRoutes = require('./routes/tasks.routes');
+const remindersRoutes = require('./routes/reminders.routes');
 
 const app = express();
 
@@ -22,6 +25,12 @@ app.get('/', (req, res) => {
 
 // all authentication endpoints live under /auth (see routes/auth.routes.js)
 app.use('/auth', authRoutes);
+// the signed in user's pets (see routes/pets.routes.js)
+app.use('/pets', petsRoutes);
+// today's tasks + upcoming appointments (see routes/tasks.routes.js)
+app.use('/tasks', tasksRoutes);
+// create & manage reminders , calendar , history (see routes/reminders.routes.js)
+app.use('/reminders', remindersRoutes);
 
 // unknown route
 // registered last, so it only runs when no route above matched
