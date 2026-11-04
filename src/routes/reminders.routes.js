@@ -22,7 +22,7 @@ router.use(verifyFirebaseToken, loadUser);
 // registered before /:id , otherwise "occurrences" would be read as an id
 // GET /reminders/occurrences?from=2026-11-01&to=2026-11-30&tz_offset=480&pet_id=1 -> calendar
 router.get('/occurrences', listOccurrences);
-// GET /reminders/history?status=completed|missed|deleted&tz_offset=480&pet_id=1
+// GET /reminders/history?status=completed|deleted&tz_offset=480&pet_id=1&days=7
 router.get('/history', getHistory);
 
 // GET    /reminders?pet_id=1&tz_offset=480 -> active reminders + next due time

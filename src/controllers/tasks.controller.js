@@ -36,6 +36,10 @@ function parseTaskQuery(query) {
   return { date, tzOffset: tz.tzOffset, petId: pet.petId };
 }
 
+// types done at a clinic / salon : shown under "Upcoming appointments" , not in today's tasks
+// (the same types that have a location field on the app's form)
+const APPOINTMENT_TYPES = ['appointment', 'vaccination', 'deworming', 'grooming'];
+
 // GET /tasks?date=today&tz_offset=480&pet_id=1
 // -> { tasks: [...] , upcoming_appointments: [next 3] }
 // tasks = reminders due on that day (appointments excluded) + one-off reminders from
@@ -53,8 +57,8 @@ async function getTasks(req, res) {
 
   try {
     const reminders = await loadActiveReminders(req.userId, petId);
-    const care = reminders.filter((r) => r.type !== 'appointment');
-    const appointmentReminders = reminders.filter((r) => r.type === 'appointment');
+    const care = reminders.filter((r) => !APPOINTMENT_TYPES.includes(r.type));
+    const appointmentReminders = reminders.filter((r) => APPOINTMENT_TYPES.includes(r.type));
 
     const dayLogs = await loadLogs(req.userId, start, end);
     const tasks = occurrencesBetween(care, dayLogs, start, end, tzOffset, now);

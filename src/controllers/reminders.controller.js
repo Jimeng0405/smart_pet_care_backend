@@ -8,6 +8,7 @@ const pool = require('../config/db');
 const {
   DAY_MS,
   dayRange,
+  localToday,
   toTask,
   occurrencesBetween,
   nextPending,
@@ -19,6 +20,7 @@ const {
   REMINDER_SELECT,
   loadActiveReminders,
   loadLogs,
+  addOverdueOneOffs,
   logOccurrence,
 } = require('../utils/reminderStore');
 
@@ -163,6 +165,8 @@ async function loadReminder(userId, id) {
 
 // GET /reminders?pet_id=1&tz_offset=480
 // -> active reminders , the ones with a next due time first (soonest first)
+// next due time : the next waiting occurrence , or a missed one-off (overdue)
+// none = everything is done / it has ended , the app hides those
 async function listReminders(req, res) {
   const tz = parseTzOffset(req.query.tz_offset);
   const pet = parsePetId(req.query.pet_id);
@@ -172,7 +176,7 @@ async function listReminders(req, res) {
     const now = Date.now();
     const rows = await loadActiveReminders(req.userId, pet.petId);
     const logs = await loadLogs(req.userId, now, now + 366 * DAY_MS);
-    const next = nextPending(rows, logs, now, tz.tzOffset);
+    const next = await addOverdueOneOffs(rows, nextPending(rows, logs, now, tz.tzOffset), now);
 
     const reminders = rows.map((row) => toReminder(row, next.get(Number(row.id))));
     reminders.sort((a, b) => {
@@ -203,7 +207,9 @@ async function getReminder(req, res) {
     }
     const now = Date.now();
     const logs = await loadLogs(req.userId, now, now + 366 * DAY_MS);
-    const next = row.deleted_at ? null : nextPending([row], logs, now, tz.tzOffset).get(id);
+    const next = row.deleted_at
+      ? null
+      : (await addOverdueOneOffs([row], nextPending([row], logs, now, tz.tzOffset), now)).get(id);
     return res.status(200).json({ code: 200, msg: 'OK', data: toReminder(row, next) });
   } catch (err) {
     return serverError(res, 'getReminder', err);
@@ -402,18 +408,19 @@ async function listOccurrences(req, res) {
   }
 }
 
-// GET /reminders/history?status=completed|missed|deleted&tz_offset=480&pet_id=1&days=30
-// completed : ticked or skipped occurrences , latest first
-// missed    : occurrences in the last `days` days that were never ticked or skipped
-// deleted   : deleted reminders
+// GET /reminders/history?status=completed|deleted&tz_offset=480&pet_id=1&days=7
+// completed : ticked or skipped occurrences of reminders that still exist , latest first
+// deleted   : deleted reminders , latest first
+// both only from the last `days` local days , today included
+// (days=7 on 7 Nov -> 1 Nov 00:00 until now , 31 Oct and before are left out)
 async function getHistory(req, res) {
   const status = req.query.status || 'completed';
   const tz = parseTzOffset(req.query.tz_offset);
   const pet = parsePetId(req.query.pet_id);
-  const days = req.query.days === undefined ? 30 : Number(req.query.days);
+  const days = req.query.days === undefined ? 7 : Number(req.query.days);
   if (tz.error || pet.error) return badRequest(res, tz.error || pet.error);
-  if (!['completed', 'missed', 'deleted'].includes(status)) {
-    return badRequest(res, 'status must be completed, missed or deleted');
+  if (!['completed', 'deleted'].includes(status)) {
+    return badRequest(res, 'status must be completed or deleted');
   }
   if (!Number.isInteger(days) || days < 1 || days > 90) {
     return badRequest(res, 'days must be 1 - 90');
@@ -421,6 +428,10 @@ async function getHistory(req, res) {
 
   try {
     const now = Date.now();
+    // start of the oldest local day shown
+    const since = new Date(
+      dayRange(localToday(tz.tzOffset), tz.tzOffset).start - (days - 1) * DAY_MS,
+    );
     let items;
 
     if (status === 'completed') {
@@ -432,11 +443,15 @@ async function getHistory(req, res) {
            JOIN reminders r ON r.id = l.reminder_id
            JOIN pets p ON p.id = r.pet_id
           WHERE r.user_id = $1
+            -- a deleted reminder's ticks are not shown , it is in the Deleted tab
+            -- (marking them not done could never bring them back)
+            AND r.deleted_at IS NULL
             AND l.status IN ('done', 'skipped')
             AND ($2::bigint IS NULL OR r.pet_id = $2)
+            AND l.completed_at >= $4
           ORDER BY l.completed_at DESC
           LIMIT $3`,
-        [req.userId, pet.petId, HISTORY_LIMIT],
+        [req.userId, pet.petId, HISTORY_LIMIT, since],
       );
       items = rows.map((row) => ({
         ...toTask(
@@ -447,25 +462,16 @@ async function getHistory(req, res) {
         ),
         logged_at: new Date(row.completed_at).toISOString(),
       }));
-    } else if (status === 'missed') {
-      const from = now - days * DAY_MS;
-      const reminders = await loadActiveReminders(req.userId, pet.petId);
-      const logs = await loadLogs(req.userId, from, now);
-      const createdAt = new Map(reminders.map((r) => [Number(r.id), new Date(r.created_at).getTime()]));
-      items = occurrencesBetween(reminders, logs, from, now, tz.tzOffset, now)
-        // a reminder added today with a start date last week did not miss last week
-        .filter((t) => t.status === 'pending' && new Date(t.scheduled_for).getTime() >= createdAt.get(t.reminder_id))
-        .reverse()
-        .slice(0, HISTORY_LIMIT);
     } else {
       const { rows } = await pool.query(
         `${REMINDER_SELECT}
           WHERE r.user_id = $1
             AND r.deleted_at IS NOT NULL
             AND ($2::bigint IS NULL OR r.pet_id = $2)
+            AND r.deleted_at >= $4
           ORDER BY r.deleted_at DESC
           LIMIT $3`,
-        [req.userId, pet.petId, HISTORY_LIMIT],
+        [req.userId, pet.petId, HISTORY_LIMIT, since],
       );
       items = rows.map((row) => toReminder(row));
     }

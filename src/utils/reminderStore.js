@@ -1,6 +1,7 @@
 // Database helpers shared by the /tasks and /reminders controllers.
 
 const pool = require('../config/db');
+const { toTask, logMap, occurrenceKey } = require('./occurrences');
 
 // every reminder column the occurrence helpers and the app need
 // to_char keeps end_date as 'YYYY-MM-DD' , a JS Date would shift it by the server timezone
@@ -38,6 +39,35 @@ async function loadLogs(userId, from, to) {
     [userId, new Date(from), new Date(to)],
   );
   return rows;
+}
+
+// nextPending only looks from now on , so a one-off whose time has passed
+// but was never ticked would look like "nothing coming up".
+// Adds it to `next` as its (overdue) next occurrence , the same rule as today's tasks.
+// next : Map(reminder id -> task) from nextPending , changed in place and returned
+async function addOverdueOneOffs(reminders, next, now) {
+  const missed = reminders.filter(
+    (r) =>
+      r.repeat === 'none' &&
+      !r.deleted_at &&
+      !next.has(Number(r.id)) &&
+      new Date(r.start_at).getTime() < now,
+  );
+  if (missed.length === 0) return next;
+
+  const { rows } = await pool.query(
+    `SELECT reminder_id, scheduled_for, status, rescheduled_to
+       FROM reminder_logs
+      WHERE reminder_id = ANY($1::bigint[])`,
+    [missed.map((r) => r.id)],
+  );
+  const logsByKey = logMap(rows);
+  for (const reminder of missed) {
+    const first = new Date(reminder.start_at).getTime();
+    const task = toTask(reminder, first, logsByKey.get(occurrenceKey(reminder.id, first)), now);
+    if (task.status === 'pending') next.set(Number(reminder.id), task);
+  }
+  return next;
 }
 
 // write what happened to one occurrence , returns false when the reminder is not the user's
@@ -81,4 +111,10 @@ async function logOccurrence(userId, reminderId, scheduledFor, status, reschedul
   return rowCount > 0;
 }
 
-module.exports = { REMINDER_SELECT, loadActiveReminders, loadLogs, logOccurrence };
+module.exports = {
+  REMINDER_SELECT,
+  loadActiveReminders,
+  loadLogs,
+  addOverdueOneOffs,
+  logOccurrence,
+};

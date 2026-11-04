@@ -51,7 +51,7 @@ All routes below need `Authorization: Bearer <Firebase ID token>` and a user tha
   (`due_at` differs from it only when that occurrence was rescheduled).
 - `overdue` = due time has passed and not ticked / skipped. One-off reminders from earlier days that
   were never ticked are carried into today as overdue; missed repeating ones are not.
-- Appointments are reminders with `type = 'appointment'`; `upcoming_appointments` holds the next 3.
+- Appointments are reminders with `type` appointment (vet visit), vaccination, deworming or grooming; they are left out of `tasks` and `upcoming_appointments` holds the next 3.
 
 ## Reminders
 
@@ -67,7 +67,7 @@ Same auth as above. A reminder created for several pets is saved as **one row pe
 | `DELETE /reminders/:id` | Soft delete (`deleted_at`), shows in history |
 | `POST /reminders/:id/log` | `{ scheduled_for, status, rescheduled_to? }` → `reminder_logs` |
 | `GET /reminders/occurrences?from=YYYY-MM-DD&to=YYYY-MM-DD&tz_offset=480&pet_id=1` | Every occurrence in the range (max 62 days) for the calendar and local notifications |
-| `GET /reminders/history?status=completed\|missed\|deleted&tz_offset=480&pet_id=1&days=30` | Completed = done + skipped; missed = not ticked in the last `days` days; deleted reminders |
+| `GET /reminders/history?status=completed\|deleted&tz_offset=480&pet_id=1&days=7` | Completed = done + skipped; deleted reminders; both only from the last `days` local days (default 7, today included) |
 
 Reminder body:
 
