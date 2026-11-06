@@ -98,3 +98,35 @@ Reminder body:
 
 `npm run db:seed -- <email>` adds two demo pets (Milo, Luna) with reminders and appointments
 to an account that has signed in at least once. Running it again replaces them.
+
+## PetBot (AI chatbot)
+
+Same auth as above. Answers come from Google Gemini, called only from this server.
+
+Setup:
+
+1. Get a free API key at <https://aistudio.google.com/apikey> and set `GEMINI_API_KEY` in `.env`
+   (optional `GEMINI_MODEL`: comma separated model ids tried in order, default
+   `gemini-flash-lite-latest,gemini-flash-latest`. A busy (503), rate limited (429) or retired (404)
+   model falls through to the next one)
+2. `npm run db:init` (creates the chat tables) then `npm run db:seed-faqs` (suggested questions)
+
+| Route | Description |
+| --- | --- |
+| `GET /chat/faqs?tz_offset=480` | `{ faqs: [{ id, question }], usage: { limit, used, remaining } }`: 5 random suggested questions, a new set every call |
+| `GET /chat/conversations` | Chat history, latest first: `[{ id, title, last_message, created_at, updated_at }]` |
+| `GET /chat/conversations/:id` | `{ conversation, messages: [{ id, role: user\|assistant, content, source: ai\|faq\|null, created_at }] }` |
+| `PUT /chat/conversations/:id` | Body `{ title }` (max 80 chars) → renames it, returns the conversation |
+| `DELETE /chat/conversations/:id` | Deletes the conversation and its messages for good |
+| `POST /chat/messages` | Body `{ message, conversation_id?, faq_id?, tz_offset }` → `{ conversation, user_message, reply, usage }` |
+
+- No `conversation_id` = start a new conversation. Its title is the first question (max 40 chars).
+  PetBot is a general pet care chatbot, it is not tied to one of the user's pets.
+- `faq_id` (tapped suggestion) or a typed question that closely matches an FAQ is answered from the
+  `faqs` table **without calling the AI** and does not count toward the limit.
+- Every other question counts toward **30 AI answers per user per local day** (`chat_usage`,
+  deleting a conversation does not reset it). Over the limit → `429`.
+- Gemini down / quota used up / no key / timeout → `503` "Sorry, the AI assistant is temporarily
+  unavailable. Please try again later." Nothing is saved, so the app can send it again.
+- The system prompt (`src/services/gemini.js`) keeps answers on pet care, refuses other topics,
+  never gives medicine doses or diagnoses, and recommends seeing a vet.

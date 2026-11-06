@@ -119,3 +119,58 @@ ALTER TABLE reminder_logs ADD CONSTRAINT reminder_logs_rescheduled_check
     CHECK (status <> 'rescheduled' OR rescheduled_to IS NOT NULL);
 
 CREATE INDEX IF NOT EXISTS reminder_logs_rescheduled_to_idx ON reminder_logs (rescheduled_to);
+
+-- ---------------------------------------------------------------------------
+-- PetBot chatbot : conversations , messages , FAQ , daily AI usage
+-- ---------------------------------------------------------------------------
+
+-- one chat in the history list , pet_id = the pet picked when it started (NULL = general)
+CREATE TABLE IF NOT EXISTS chat_conversations (
+    id                BIGSERIAL PRIMARY KEY,
+    user_id           BIGINT       NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    -- the pet stays optional , deleting the pet keeps the conversation
+    pet_id            BIGINT       REFERENCES pets (id) ON DELETE SET NULL,
+    -- the first question , trimmed
+    title             VARCHAR(80)  NOT NULL,
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    -- moves to the top of the history when a new message comes in
+    updated_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS chat_conversations_user_id_idx ON chat_conversations (user_id, updated_at DESC);
+
+-- role : user = the owner , assistant = PetBot
+-- source (assistant only) : ai = Gemini , faq = prepared answer from the faqs table
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id                BIGSERIAL PRIMARY KEY,
+    conversation_id   BIGINT       NOT NULL REFERENCES chat_conversations (id) ON DELETE CASCADE,
+    role              VARCHAR(10)  NOT NULL CHECK (role IN ('user', 'assistant')),
+    content           TEXT         NOT NULL,
+    source            VARCHAR(10)  CHECK (source IN ('ai', 'faq')),
+    faq_id            BIGINT,
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS chat_messages_conversation_id_idx ON chat_messages (conversation_id, id);
+
+-- prepared answers , shown as suggested-question chips and answered without calling the AI
+-- species NULL = for every pet , exp : 'cat' only shows when a cat is picked
+CREATE TABLE IF NOT EXISTS faqs (
+    id                BIGSERIAL PRIMARY KEY,
+    question          VARCHAR(200) NOT NULL UNIQUE,
+    answer            TEXT         NOT NULL,
+    species           VARCHAR(50),
+    sort_order        INT          NOT NULL DEFAULT 0,
+    is_active         BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+-- AI answers per user per local day , kept apart from the messages
+-- so deleting a conversation does not give the questions back
+CREATE TABLE IF NOT EXISTS chat_usage (
+    user_id           BIGINT       NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    day               DATE         NOT NULL,
+    ai_count          INT          NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, day)
+);

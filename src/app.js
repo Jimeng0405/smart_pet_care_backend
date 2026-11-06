@@ -10,6 +10,7 @@ const authRoutes = require('./routes/auth.routes');
 const petsRoutes = require('./routes/pets.routes');
 const tasksRoutes = require('./routes/tasks.routes');
 const remindersRoutes = require('./routes/reminders.routes');
+const chatRoutes = require('./routes/chat.routes');
 
 const app = express();
 
@@ -31,6 +32,8 @@ app.use('/pets', petsRoutes);
 app.use('/tasks', tasksRoutes);
 // create & manage reminders , calendar , history (see routes/reminders.routes.js)
 app.use('/reminders', remindersRoutes);
+// PetBot , the AI pet care assistant (see routes/chat.routes.js)
+app.use('/chat', chatRoutes);
 
 // unknown route
 // registered last, so it only runs when no route above matched
