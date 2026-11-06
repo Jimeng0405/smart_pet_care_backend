@@ -328,3 +328,133 @@ UPDATE users SET contact_channels = ARRAY(
 UPDATE users SET phone = '+60' || substr(phone, 2) WHERE phone ~ '^0[0-9]{7,14}$';
 -- a ticked occurrence the user removed from History > Completed (it still counts as done)
 ALTER TABLE reminder_logs ADD COLUMN IF NOT EXISTS hidden_at TIMESTAMPTZ;
+
+-- ---------------------------------------------------------------------------
+-- bookings : vet & hotel visits the owner booked by phone (saved in the app) ,
+-- and sitter bookings made in the app (pending -> accepted -> in progress -> completed)
+-- ---------------------------------------------------------------------------
+
+-- a user who also works as a pet sitter , only approved ones are listed
+CREATE TABLE IF NOT EXISTS sitter_profiles (
+    id                BIGSERIAL PRIMARY KEY,
+    user_id           BIGINT       NOT NULL UNIQUE REFERENCES users (id) ON DELETE CASCADE,
+    bio               TEXT,
+    experience_years  SMALLINT     NOT NULL DEFAULT 0,
+    -- dog , cat , bird , rabbit , ...
+    animal_types      VARCHAR(30)[] NOT NULL DEFAULT '{}',
+    -- exp : "Petaling Jaya, Subang"
+    service_area      VARCHAR(150),
+    lat               DOUBLE PRECISION,
+    lng               DOUBLE PRECISION,
+    -- set by the admin (website) , the verified badge
+    approved          BOOLEAN      NOT NULL DEFAULT FALSE,
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+-- what a sitter offers and the price of one unit
+CREATE TABLE IF NOT EXISTS sitter_services (
+    id                BIGSERIAL PRIMARY KEY,
+    sitter_id         BIGINT       NOT NULL REFERENCES sitter_profiles (id) ON DELETE CASCADE,
+    service           VARCHAR(20)  NOT NULL
+        CHECK (service IN ('home_visit', 'feeding', 'walking', 'overnight', 'sitter_place')),
+    price             NUMERIC(10, 2) NOT NULL CHECK (price >= 0),
+    -- visit = per day , hour = per hour , night = per night
+    unit              VARCHAR(10)  NOT NULL DEFAULT 'visit' CHECK (unit IN ('visit', 'hour', 'night')),
+    UNIQUE (sitter_id, service)
+);
+
+-- days the sitter can't take bookings
+CREATE TABLE IF NOT EXISTS sitter_unavailable_dates (
+    sitter_id         BIGINT       NOT NULL REFERENCES sitter_profiles (id) ON DELETE CASCADE,
+    date              DATE         NOT NULL,
+    PRIMARY KEY (sitter_id, date)
+);
+
+CREATE TABLE IF NOT EXISTS bookings (
+    id                BIGSERIAL PRIMARY KEY,
+    -- the pet owner
+    user_id           BIGINT       NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    type              VARCHAR(10)  NOT NULL CHECK (type IN ('vet', 'hotel', 'sitter')),
+    -- vet / hotel are saved as accepted (already booked by phone)
+    status            VARCHAR(12)  NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'accepted', 'rejected', 'in_progress', 'completed', 'cancelled')),
+    -- exp : "Annual checkup"
+    title             VARCHAR(150),
+    -- sitter bookings
+    sitter_id         BIGINT       REFERENCES sitter_profiles (id) ON DELETE SET NULL,
+    service           VARCHAR(20),
+    emergency_contact VARCHAR(100),
+    -- vet / hotel : the place found on the map (not a partner , so only a copy)
+    place_name        VARCHAR(200),
+    place_phone       VARCHAR(50),
+    place_address     TEXT,
+    place_lat         DOUBLE PRECISION,
+    place_lng         DOUBLE PRECISION,
+    -- exp : "node/123456" from OpenStreetMap
+    place_ref         VARCHAR(40),
+    start_at          TIMESTAMPTZ  NOT NULL,
+    -- hotel check-out , sitter end , NULL for a vet visit
+    end_at            TIMESTAMPTZ,
+    price             NUMERIC(10, 2),
+    -- special / care instructions
+    notes             TEXT,
+    diet              TEXT,
+    medication        TEXT,
+    cancel_reason     TEXT,
+    -- the reminders made for this booking (one per pet , same group)
+    reminder_group_id UUID,
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    CHECK (end_at IS NULL OR end_at >= start_at)
+);
+
+CREATE INDEX IF NOT EXISTS bookings_user_id_idx ON bookings (user_id);
+CREATE INDEX IF NOT EXISTS bookings_sitter_id_idx ON bookings (sitter_id);
+
+CREATE TABLE IF NOT EXISTS booking_pets (
+    booking_id        BIGINT       NOT NULL REFERENCES bookings (id) ON DELETE CASCADE,
+    pet_id            BIGINT       NOT NULL REFERENCES pets (id) ON DELETE CASCADE,
+    PRIMARY KEY (booking_id, pet_id)
+);
+
+-- every status change , for the timeline on the booking detail
+CREATE TABLE IF NOT EXISTS booking_status_logs (
+    id                BIGSERIAL PRIMARY KEY,
+    booking_id        BIGINT       NOT NULL REFERENCES bookings (id) ON DELETE CASCADE,
+    status            VARCHAR(12)  NOT NULL,
+    note              TEXT,
+    -- NULL = changed by the server , exp : a vet visit that passed
+    changed_by        BIGINT       REFERENCES users (id) ON DELETE SET NULL,
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS booking_status_logs_booking_id_idx ON booking_status_logs (booking_id);
+
+-- owner's review of a completed sitter booking , one per booking
+CREATE TABLE IF NOT EXISTS reviews (
+    id                BIGSERIAL PRIMARY KEY,
+    booking_id        BIGINT       NOT NULL UNIQUE REFERENCES bookings (id) ON DELETE CASCADE,
+    sitter_id         BIGINT       NOT NULL REFERENCES sitter_profiles (id) ON DELETE CASCADE,
+    user_id           BIGINT       NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    rating            SMALLINT     NOT NULL CHECK (rating BETWEEN 1 AND 5),
+    comment           TEXT,
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS reviews_sitter_id_idx ON reviews (sitter_id);
+
+-- FCM tokens of the phones a user is signed in on (push for booking changes)
+CREATE TABLE IF NOT EXISTS device_tokens (
+    token             VARCHAR(255) PRIMARY KEY,
+    user_id           BIGINT       NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    platform          VARCHAR(10),
+    updated_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS device_tokens_user_id_idx ON device_tokens (user_id);
+
+-- bookings v2 : "hostel" was renamed to "hotel" (pet hotels) , move older rows over
+ALTER TABLE bookings DROP CONSTRAINT IF EXISTS bookings_type_check;
+UPDATE bookings SET type = 'hotel' WHERE type = 'hostel';
+ALTER TABLE bookings ADD CONSTRAINT bookings_type_check CHECK (type IN ('vet', 'hotel', 'sitter'));

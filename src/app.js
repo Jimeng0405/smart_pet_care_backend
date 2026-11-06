@@ -17,6 +17,11 @@ const listingsRoutes = require('./routes/listings.routes');
 const uploadsRoutes = require('./routes/uploads.routes');
 const publicRoutes = require('./routes/public.routes');
 const { UPLOADS_ROOT } = require('./utils/uploads');
+const bookingsRoutes = require('./routes/bookings.routes');
+const { sittersRouter, sitterRouter } = require('./routes/sitters.routes');
+const reviewsRoutes = require('./routes/reviews.routes');
+const devicesRoutes = require('./routes/devices.routes');
+const placesRoutes = require('./routes/places.routes');
 
 const app = express();
 
@@ -51,6 +56,17 @@ app.use('/uploads', uploadsRoutes);
 app.use('/uploads', express.static(UPLOADS_ROOT, { maxAge: '7d', index: false }));
 // public share page of a listing , opens the app (see routes/public.routes.js)
 app.use('/l', publicRoutes);
+// vet / hotel visits saved by the owner , sitter bookings (see routes/bookings.routes.js)
+app.use('/bookings', bookingsRoutes);
+// browse sitters , and my own sitter profile (see routes/sitters.routes.js)
+app.use('/sitters', sittersRouter);
+app.use('/sitter', sitterRouter);
+// rate a sitter after a completed booking
+app.use('/reviews', reviewsRoutes);
+// vet clinics / pet hotels near a point , from OpenStreetMap (see routes/places.routes.js)
+app.use('/places', placesRoutes);
+// FCM tokens for push notifications
+app.use('/devices', devicesRoutes);
 
 // unknown route
 // registered last, so it only runs when no route above matched

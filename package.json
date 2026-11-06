@@ -11,7 +11,9 @@
     "db:seed": "node scripts/seedDemo.js",
     "db:seed-faqs": "node scripts/seedFaqs.js",
     "db:seed-listings": "node scripts/seedListings.js",
-    "db:cleanup-users": "node scripts/cleanupUsers.js"
+    "db:cleanup-users": "node scripts/cleanupUsers.js",
+    "db:seed:sitters": "node scripts/seedSitters.js",
+    "db:make-sitter": "node scripts/makeSitter.js"
   },
   "engines": {
     "node": ">=20"
