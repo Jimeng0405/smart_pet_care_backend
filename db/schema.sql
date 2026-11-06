@@ -174,3 +174,81 @@ CREATE TABLE IF NOT EXISTS chat_usage (
     ai_count          INT          NOT NULL DEFAULT 0,
     PRIMARY KEY (user_id, day)
 );
+
+-- ---------------------------------------------------------------------------
+-- Marketplace : peer-to-peer listings , photos , wishlist , seller ratings
+-- buyer <-> seller chat lives in Firestore (market_chats) , not here
+-- ---------------------------------------------------------------------------
+
+-- the fixed categories , slug is what listings.category stores
+CREATE TABLE IF NOT EXISTS listing_categories (
+    slug              VARCHAR(30)  PRIMARY KEY,
+    name              VARCHAR(50)  NOT NULL,
+    sort_order        SMALLINT     NOT NULL DEFAULT 0
+);
+
+INSERT INTO listing_categories (slug, name, sort_order) VALUES
+    ('food_treats',       'Food & Treats',      1),
+    ('toys',              'Toys',               2),
+    ('collars_leashes',   'Collars & Leashes',  3),
+    ('beds',              'Beds',               4),
+    ('feeding_equipment', 'Feeding Equipment',  5),
+    ('others',            'Others',             6)
+ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, sort_order = EXCLUDED.sort_order;
+
+-- one item for sale , listings never expire (removed from the spec on purpose)
+CREATE TABLE IF NOT EXISTS listings (
+    id                BIGSERIAL PRIMARY KEY,
+    user_id           BIGINT        NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    title             VARCHAR(80)   NOT NULL,
+    description       TEXT,
+    price             NUMERIC(10,2) NOT NULL CHECK (price >= 0),
+    -- set when the seller lowers the price , shown crossed out (cleared when the price goes back up)
+    original_price    NUMERIC(10,2),
+    category          VARCHAR(30)   NOT NULL REFERENCES listing_categories (slug),
+    condition         VARCHAR(10)   NOT NULL CHECK (condition IN ('new', 'used')),
+    -- meet-up area , free text , exp : "Sunway Pyramid, Subang Jaya"
+    location          VARCHAR(120)  NOT NULL,
+    status            VARCHAR(10)   NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'sold')),
+    -- the chat buyer the seller picked on "Mark as sold" , NULL = sold to someone outside the app
+    sold_to_user_id   BIGINT        REFERENCES users (id) ON DELETE SET NULL,
+    sold_at           TIMESTAMPTZ,
+    created_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS listings_browse_idx ON listings (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS listings_user_id_idx ON listings (user_id);
+
+-- up to 8 photos per listing , sort_order 0 = the cover
+-- url : 'uploads/listings/<file>' served by this backend (or a full http url)
+CREATE TABLE IF NOT EXISTS listing_images (
+    id                BIGSERIAL PRIMARY KEY,
+    listing_id        BIGINT       NOT NULL REFERENCES listings (id) ON DELETE CASCADE,
+    url               TEXT         NOT NULL,
+    sort_order        SMALLINT     NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS listing_images_listing_id_idx ON listing_images (listing_id, sort_order);
+
+-- the wishlist
+CREATE TABLE IF NOT EXISTS favourites (
+    user_id           BIGINT       NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    listing_id        BIGINT       NOT NULL REFERENCES listings (id) ON DELETE CASCADE,
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (user_id, listing_id)
+);
+
+-- optional rating from the buyer the listing was sold to , one per listing
+-- deleting the listing keeps the rating , so the seller's average does not change
+CREATE TABLE IF NOT EXISTS seller_ratings (
+    id                BIGSERIAL PRIMARY KEY,
+    listing_id        BIGINT       UNIQUE REFERENCES listings (id) ON DELETE SET NULL,
+    seller_id         BIGINT       NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    buyer_id          BIGINT       REFERENCES users (id) ON DELETE SET NULL,
+    stars             SMALLINT     NOT NULL CHECK (stars BETWEEN 1 AND 5),
+    comment           VARCHAR(500),
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS seller_ratings_seller_id_idx ON seller_ratings (seller_id);

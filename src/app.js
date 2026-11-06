@@ -11,6 +11,10 @@ const petsRoutes = require('./routes/pets.routes');
 const tasksRoutes = require('./routes/tasks.routes');
 const remindersRoutes = require('./routes/reminders.routes');
 const chatRoutes = require('./routes/chat.routes');
+const listingsRoutes = require('./routes/listings.routes');
+const uploadsRoutes = require('./routes/uploads.routes');
+const publicRoutes = require('./routes/public.routes');
+const { UPLOADS_ROOT } = require('./utils/uploads');
 
 const app = express();
 
@@ -34,6 +38,13 @@ app.use('/tasks', tasksRoutes);
 app.use('/reminders', remindersRoutes);
 // PetBot , the AI pet care assistant (see routes/chat.routes.js)
 app.use('/chat', chatRoutes);
+// Marketplace listings , wishlist , ratings (see routes/listings.routes.js)
+app.use('/listings', listingsRoutes);
+// uploaded photos : POST /uploads/listing-photos , then GET /uploads/listings/<file> serves them
+app.use('/uploads', uploadsRoutes);
+app.use('/uploads', express.static(UPLOADS_ROOT, { maxAge: '7d', index: false }));
+// public share page of a listing , opens the app (see routes/public.routes.js)
+app.use('/l', publicRoutes);
 
 // unknown route
 // registered last, so it only runs when no route above matched

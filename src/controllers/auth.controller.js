@@ -4,6 +4,7 @@
 // can store data (pets, records, ...) against a local user id.
 
 const pool = require('../config/db');
+const { removeStaleDuplicates } = require('../services/userCleanup');
 
 // firebase sign in provider -> users.login_type
 const LOGIN_TYPES = {
@@ -84,6 +85,14 @@ async function syncUser(req, res) {
        RETURNING *`,
       values,
     );
+
+    // the same person may have had an account that was deleted in Firebase and signed up
+    // again : remove that old row so there are no duplicates (never blocks the sign in)
+    try {
+      await removeStaleDuplicates({ uid: token.uid, email: token.email, phone: token.phone_number });
+    } catch (cleanupErr) {
+      console.error('removeStaleDuplicates failed:', cleanupErr.message);
+    }
 
     return res.status(200).json({ code: 200, msg: 'User synced', data: toUserProfile(rows[0]) });
   } catch (err) {
