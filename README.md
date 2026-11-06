@@ -13,6 +13,13 @@ then the app calls `POST /auth/sync` to create / update their row in the `users`
 5. `npm run db:init` to create the tables (safe to run again , it also upgrades an older database)
 6. `npm run dev` (port 8000)
 
+## POST /auth/register
+
+Called by the Register page right after an email & password sign up (before the email is verified).
+Body: `{ "name": "Ali", "phone": "012-345 6789" }`. The phone is saved as `+60123456789`
+(numbers without a country code are Malaysian). Email accounts still can't use any other route
+until their email is verified.
+
 ## POST /auth/sync
 
 Header: `Authorization: Bearer <Firebase ID token>`
@@ -34,6 +41,63 @@ Body (all optional):
 | 401 | Missing / invalid / expired token |
 | 403 | Email & password account whose email is not verified |
 | 500 | Database error |
+
+## Profile & settings
+
+Same auth as below (`Authorization` header + a user that has called `POST /auth/sync`).
+
+| Route | Description |
+| --- | --- |
+| `GET /me` | `{ id, open_id, name, email, phone, avatar, type, email_verified, contact_channels, show_contact, notification_settings, language }` |
+| `PUT /me` | Change only the fields sent (body below) → the updated profile |
+| `DELETE /me` | Delete the user and all their pets / reminders, and the Firebase account. Needs a sign in from the last 5 minutes (`401` otherwise), the app asks the user to sign in again first |
+
+```json
+{
+  "name": "Ali",
+  "phone": "+60123456789",
+  "avatar": "https://firebasestorage.googleapis.com/...",
+  "contact_channels": ["call", "whatsapp", "sms", "email"],
+  "show_contact": true,
+  "notification_settings": { "enabled": true, "reminders": true, "bookings": true, "chat": false, "promotions": false },
+  "language": "en"
+}
+```
+
+- `phone` can't be changed for phone login accounts (it is their sign in), `""` removes it for the others.
+- `avatar: ""` removes the photo. `POST /auth/sync` never overwrites a saved name / photo, so profile edits survive the next Google sign in.
+- `notification_settings` is merged into the saved one, so `{ "chat": false }` only changes chat.
+- `language`: `en`, `zh` or `ms`.
+
+## Pets & vaccinations
+
+Same auth as the profile routes.
+
+| Route | Description |
+| --- | --- |
+| `GET /pets` | `[{ id, name, species, breed, gender, dob, weight_kg, photo_url, qr_id, qr_url, lost, lost_message, qr_show_contact }]` |
+| `GET /pets/:id` | One pet |
+| `POST /pets` | `{ name, species, breed?, gender?, dob?, weight_kg?, photo_url? }` → `201`, the server makes the random `qr_id` |
+| `PUT /pets/:id` | Only the fields sent (also `lost`, `lost_message`, `qr_show_contact` from the QR page) |
+| `DELETE /pets/:id` | The pet + its reminders + vaccinations; its QR page then shows "not found" |
+| `GET /pets/:id/vaccinations` | Newest first: `[{ id, vaccine, date_given, next_due, notes }]` |
+| `POST /pets/:id/vaccinations` | `{ vaccine, date_given, next_due?, notes? }` |
+| `PUT /pets/:id/vaccinations/:vid` | Same body |
+| `DELETE /pets/:id/vaccinations/:vid` | Reminders made for it are kept |
+
+- `species`: `dog`, `cat`, `rabbit`, `hamster`, `other`. `dob` and `weight_kg` are required. `gender`: `male`, `female`, `unknown`.
+- A reminder for `next_due` is a normal reminder: the app opens Add reminder filled in (type `vaccination`, the
+  vaccine as the title, 7:00 AM on the next due date) and saves it with `POST /reminders`.
+
+## Public QR page (no sign in)
+
+`GET /public/pets/:qrId` returns an HTML page: photo, name, species / breed / gender / age, a red banner + message in
+lost mode, and the owner's first name with buttons for the contact channels chosen in their profile (call, WhatsApp,
+SMS, email; call + email when none are chosen) unless the pet's `qr_show_contact` is off. The text follows the
+finder's browser language (en / zh / ms).
+
+`qr_url` is built from `PUBLIC_BASE_URL` in `.env` when set (a deployed server or a tunnel such as ngrok), otherwise
+from the address the app used, which only works for phones on the same wifi.
 
 ## Home dashboard
 

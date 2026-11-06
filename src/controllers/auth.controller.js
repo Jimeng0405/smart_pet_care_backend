@@ -5,6 +5,7 @@
 
 const pool = require('../config/db');
 const { removeStaleDuplicates } = require('../services/userCleanup');
+const { normalizePhone } = require('../utils/phone');
 
 // firebase sign in provider -> users.login_type
 const LOGIN_TYPES = {
@@ -27,13 +28,18 @@ function toUserProfile(row) {
     description: row.description,
     type: row.login_type,
     email_verified: row.email_verified,
+    contact_channels: row.contact_channels || [],
+    show_contact: row.show_contact,
+    notification_settings: row.notification_settings,
+    language: row.language,
   };
 }
 
 // POST /auth/sync : create or update the users row of the signed in Firebase user
 // Called by the app right after every successful Firebase sign in.
 // Expects verifyFirebaseToken to have run first, so req.firebaseUser holds the decoded token.
-// Optional body: { name, avatar } to override what Firebase has.
+// Optional body: { name, avatar } , only used while the user has none saved yet
+// (after that the profile page owns them , see PUT /me).
 async function syncUser(req, res) {
   // decoded Firebase ID token (set by verifyFirebaseToken)
   const token = req.firebaseUser;
@@ -68,16 +74,17 @@ async function syncUser(req, res) {
     // - new firebase_uid      -> INSERT a new user
     // - existing firebase_uid -> UPDATE that user instead (ON CONFLICT needs a UNIQUE constraint on firebase_uid)
     // COALESCE keeps the old value when the new one is NULL, so a missing name/avatar never wipes saved data
+    // name / avatar : the saved value wins , so an edit on the profile page survives the next Google sign in
     // RETURNING * gives back the final row so we can send it to the client
     const { rows, rowCount } = await pool.query(
       `INSERT INTO users
          (firebase_uid, name, email, phone, avatar, login_type, email_verified)
        VALUES ($1, $2, $3, $4, $5, $6, $7)
        ON CONFLICT (firebase_uid) DO UPDATE SET
-         name              = COALESCE(EXCLUDED.name, users.name),
+         name              = COALESCE(users.name, EXCLUDED.name),
          email             = COALESCE(EXCLUDED.email, users.email),
          phone             = COALESCE(EXCLUDED.phone, users.phone),
-         avatar            = COALESCE(EXCLUDED.avatar, users.avatar),
+         avatar            = COALESCE(users.avatar, EXCLUDED.avatar),
          login_type        = EXCLUDED.login_type,
          email_verified    = EXCLUDED.email_verified,
          last_login_at     = NOW(),
@@ -102,4 +109,37 @@ async function syncUser(req, res) {
   }
 }
 
-module.exports = { syncUser };
+// POST /auth/register : right after an email & password sign up , before the email is verified
+// body : { name, phone } , saves the phone typed on the Register page (Firebase can't keep it)
+// the user still can't use the app until the email is verified (see syncUser / loadUser)
+async function registerUser(req, res) {
+  const token = req.firebaseUser;
+  const body = req.body || {};
+
+  if (token.firebase?.sign_in_provider !== 'password') {
+    return res.status(400).json({ code: 400, msg: 'Only email accounts register here', data: null });
+  }
+  const phone = normalizePhone(body.phone);
+  if (!phone) {
+    return res.status(400).json({ code: 400, msg: 'Please enter a valid phone number', data: null });
+  }
+  const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 100) : null;
+
+  try {
+    await pool.query(
+      `INSERT INTO users (firebase_uid, name, email, phone, login_type, email_verified)
+       VALUES ($1, $2, $3, $4, $5, FALSE)
+       ON CONFLICT (firebase_uid) DO UPDATE SET
+         name       = COALESCE(users.name, EXCLUDED.name),
+         phone      = EXCLUDED.phone,
+         updated_at = NOW()`,
+      [token.uid, name || token.name || null, token.email || null, phone, LOGIN_TYPES.password],
+    );
+    return res.status(200).json({ code: 200, msg: 'Registered', data: null });
+  } catch (err) {
+    console.error('registerUser failed:', err);
+    return res.status(500).json({ code: 500, msg: 'Server error. Please try again', data: null });
+  }
+}
+
+module.exports = { syncUser, registerUser, toUserProfile };

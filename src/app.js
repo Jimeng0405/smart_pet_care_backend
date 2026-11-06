@@ -7,6 +7,8 @@
 const express = require('express');
 const cors = require('cors');
 const authRoutes = require('./routes/auth.routes');
+const meRoutes = require('./routes/me.routes');
+const publicPetsRoutes = require('./routes/publicPets.routes');
 const petsRoutes = require('./routes/pets.routes');
 const tasksRoutes = require('./routes/tasks.routes');
 const remindersRoutes = require('./routes/reminders.routes');
@@ -28,8 +30,12 @@ app.get('/', (req, res) => {
   res.json({ code: 200, msg: 'Smart Pet Care API is running', data: null });
 });
 
+// no sign in : the page behind a pet's QR tag (see routes/publicPets.routes.js)
+app.use('/public', publicPetsRoutes);
 // all authentication endpoints live under /auth (see routes/auth.routes.js)
 app.use('/auth', authRoutes);
+// the signed in user's profile & settings (see routes/me.routes.js)
+app.use('/me', meRoutes);
 // the signed in user's pets (see routes/pets.routes.js)
 app.use('/pets', petsRoutes);
 // today's tasks + upcoming appointments (see routes/tasks.routes.js)

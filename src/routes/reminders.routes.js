@@ -12,6 +12,8 @@ const {
   logReminder,
   listOccurrences,
   getHistory,
+  hideHistoryEntry,
+  deleteReminderForever,
 } = require('../controllers/reminders.controller');
 
 const router = express.Router();
@@ -37,5 +39,9 @@ router.put('/:id', updateReminder);
 router.delete('/:id', deleteReminder);
 // POST   /reminders/:id/log { scheduled_for, status: done|skipped|rescheduled|undo, rescheduled_to? }
 router.post('/:id/log', logReminder);
+// DELETE /reminders/:id/history?scheduled_for=ISO -> hide one ticked occurrence from History > Completed
+router.delete('/:id/history', hideHistoryEntry);
+// DELETE /reminders/:id/permanent -> remove a deleted reminder from History > Deleted for good
+router.delete('/:id/permanent', deleteReminderForever);
 
 module.exports = router;

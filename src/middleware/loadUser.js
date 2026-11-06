@@ -5,6 +5,11 @@
 const pool = require('../config/db');
 
 async function loadUser(req, res, next) {
+  const token = req.firebaseUser;
+  // email accounts have a row from POST /auth/register , but may only use the app once verified
+  if (token.firebase?.sign_in_provider === 'password' && !token.email_verified) {
+    return res.status(403).json({ code: 403, msg: 'Please verify your email address first', data: null });
+  }
   try {
     const { rows } = await pool.query('SELECT id FROM users WHERE firebase_uid = $1', [
       req.firebaseUser.uid,

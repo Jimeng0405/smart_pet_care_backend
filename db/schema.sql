@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS pets (
     id                BIGSERIAL PRIMARY KEY,
     user_id           BIGINT       NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     name              VARCHAR(100) NOT NULL,
-    -- dog , cat , bird , rabbit , ...
+    -- dog , cat , rabbit , hamster , other
     species           VARCHAR(50)  NOT NULL,
     breed             VARCHAR(100),
     -- age is calculated on the app from this
@@ -252,3 +252,79 @@ CREATE TABLE IF NOT EXISTS seller_ratings (
 );
 
 CREATE INDEX IF NOT EXISTS seller_ratings_seller_id_idx ON seller_ratings (seller_id);
+
+-- ---------------------------------------------------------------------------
+-- profile & settings (GET / PUT / DELETE /me)
+-- ---------------------------------------------------------------------------
+
+-- how other people (sitters , someone who found the pet) may contact the user
+-- call , whatsapp , sms , email
+ALTER TABLE users ADD COLUMN IF NOT EXISTS contact_channels      VARCHAR(20)[] NOT NULL DEFAULT '{call,email}';
+-- call + email by default , at least two are picked (checked in PUT /me)
+ALTER TABLE users ALTER COLUMN contact_channels SET DEFAULT '{call,email}';
+-- false = phone / email stay hidden from other users
+ALTER TABLE users ADD COLUMN IF NOT EXISTS show_contact          BOOLEAN      NOT NULL DEFAULT FALSE;
+-- enabled is the master switch , the others are the categories
+ALTER TABLE users ADD COLUMN IF NOT EXISTS notification_settings JSONB        NOT NULL
+    DEFAULT '{"enabled": true, "reminders": true, "chat": true}';
+ALTER TABLE users ALTER COLUMN notification_settings SET DEFAULT '{"enabled": true, "reminders": true, "chat": true}';
+-- app language , en / zh / ms
+ALTER TABLE users ADD COLUMN IF NOT EXISTS language              VARCHAR(5)   NOT NULL DEFAULT 'en';
+
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_language_check;
+ALTER TABLE users ADD CONSTRAINT users_language_check CHECK (language IN ('en', 'zh', 'ms'));
+
+-- ---------------------------------------------------------------------------
+-- pet profiles , vaccinations , QR tag (spec 7.2 / 7.4)
+-- ---------------------------------------------------------------------------
+
+-- male , female , unknown
+ALTER TABLE pets ADD COLUMN IF NOT EXISTS gender          VARCHAR(10)  NOT NULL DEFAULT 'unknown';
+ALTER TABLE pets ADD COLUMN IF NOT EXISTS weight_kg       NUMERIC(5, 2);
+-- random id printed in the QR tag (GET /public/pets/:qr_id) , never changes
+ALTER TABLE pets ADD COLUMN IF NOT EXISTS qr_id           VARCHAR(32);
+-- lost mode : the public page shows a red "I'm lost" banner + the owner's message
+ALTER TABLE pets ADD COLUMN IF NOT EXISTS lost            BOOLEAN      NOT NULL DEFAULT FALSE;
+ALTER TABLE pets ADD COLUMN IF NOT EXISTS lost_message    VARCHAR(300);
+-- false = the public page hides the owner's call / whatsapp / sms / email buttons
+ALTER TABLE pets ADD COLUMN IF NOT EXISTS qr_show_contact BOOLEAN      NOT NULL DEFAULT TRUE;
+
+-- pets created before the QR tag existed get an id too
+UPDATE pets SET qr_id = substr(md5(random()::text || id::text || clock_timestamp()::text), 1, 16)
+ WHERE qr_id IS NULL;
+ALTER TABLE pets ALTER COLUMN qr_id SET NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS pets_qr_id_idx ON pets (qr_id);
+
+ALTER TABLE pets DROP CONSTRAINT IF EXISTS pets_gender_check;
+ALTER TABLE pets ADD CONSTRAINT pets_gender_check CHECK (gender IN ('male', 'female', 'unknown'));
+
+CREATE TABLE IF NOT EXISTS vaccinations (
+    id                BIGSERIAL PRIMARY KEY,
+    pet_id            BIGINT       NOT NULL REFERENCES pets (id) ON DELETE CASCADE,
+    vaccine           VARCHAR(100) NOT NULL,
+    date_given        DATE         NOT NULL,
+    -- the next dose / booster , NULL = none
+    next_due          DATE,
+    notes             TEXT,
+    -- the one-off reminder made for next_due (it may have been deleted since , see deleted_at)
+    reminder_id       BIGINT       REFERENCES reminders (id) ON DELETE SET NULL,
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS vaccinations_pet_id_idx ON vaccinations (pet_id);
+
+-- Birds are no longer a species , SMS is no longer a contact channel ,
+-- bookings / promotions are no longer notification settings
+UPDATE pets  SET species = 'other' WHERE lower(species) = 'bird';
+UPDATE users SET contact_channels = array_remove(contact_channels, 'sms') WHERE 'sms' = ANY(contact_channels);
+UPDATE users SET notification_settings = notification_settings - 'bookings' - 'promotions'
+ WHERE notification_settings ?| ARRAY['bookings', 'promotions'];
+-- everyone has at least two contact methods (call + email added where fewer were picked)
+UPDATE users SET contact_channels = ARRAY(
+         SELECT DISTINCT c FROM unnest(contact_channels || '{call,email}'::VARCHAR(20)[]) AS c)
+ WHERE cardinality(contact_channels) < 2;
+-- phones typed without a country code are Malaysian : 0123456789 -> +60123456789
+UPDATE users SET phone = '+60' || substr(phone, 2) WHERE phone ~ '^0[0-9]{7,14}$';
+-- a ticked occurrence the user removed from History > Completed (it still counts as done)
+ALTER TABLE reminder_logs ADD COLUMN IF NOT EXISTS hidden_at TIMESTAMPTZ;

@@ -105,7 +105,8 @@ async function logOccurrence(userId, reminderId, scheduledFor, status, reschedul
      ON CONFLICT (reminder_id, scheduled_for) DO UPDATE SET
        status         = EXCLUDED.status,
        rescheduled_to = COALESCE(EXCLUDED.rescheduled_to, reminder_logs.rescheduled_to),
-       completed_at   = NOW()`,
+       completed_at   = NOW(),
+       hidden_at      = NULL`,
     [reminderId, userId, scheduledFor, status, rescheduledTo],
   );
   return rowCount > 0;

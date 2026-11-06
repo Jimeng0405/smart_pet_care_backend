@@ -348,6 +348,48 @@ async function deleteReminder(req, res) {
   }
 }
 
+// DELETE /reminders/:id/history?scheduled_for=ISO -> removes one ticked occurrence from History > Completed
+// it stays done (the task does not come back) , only hidden from the list
+async function hideHistoryEntry(req, res) {
+  const id = parseId(req.params.id);
+  if (!id) return badRequest(res, 'Invalid id');
+  const scheduledFor = new Date(req.query.scheduled_for);
+  if (Number.isNaN(scheduledFor.getTime())) return badRequest(res, 'scheduled_for is required');
+
+  try {
+    const { rowCount } = await pool.query(
+      `UPDATE reminder_logs l SET hidden_at = NOW()
+         FROM reminders r
+        WHERE l.reminder_id = r.id AND r.id = $1 AND r.user_id = $2
+          AND l.scheduled_for = $3 AND l.status IN ('done', 'skipped')`,
+      [id, req.userId, scheduledFor],
+    );
+    if (rowCount === 0) return res.status(404).json({ code: 404, msg: 'Not found', data: null });
+    return res.status(200).json({ code: 200, msg: 'Removed from history', data: null });
+  } catch (err) {
+    return serverError(res, 'hideHistoryEntry', err);
+  }
+}
+
+// DELETE /reminders/:id/permanent -> a reminder in History > Deleted is removed for good (with its ticks)
+async function deleteReminderForever(req, res) {
+  const id = parseId(req.params.id);
+  if (!id) return badRequest(res, 'Invalid id');
+
+  try {
+    const { rowCount } = await pool.query(
+      'DELETE FROM reminders WHERE id = $1 AND user_id = $2 AND deleted_at IS NOT NULL',
+      [id, req.userId],
+    );
+    if (rowCount === 0) {
+      return res.status(404).json({ code: 404, msg: 'Reminder not found', data: null });
+    }
+    return res.status(200).json({ code: 200, msg: 'Removed from history', data: null });
+  } catch (err) {
+    return serverError(res, 'deleteReminderForever', err);
+  }
+}
+
 // POST /reminders/:id/log { scheduled_for, status, rescheduled_to? }
 // status : done | skipped | rescheduled (move this occurrence only) | undo
 // scheduled_for is the occurrence's original due time (the task's scheduled_for)
@@ -447,6 +489,8 @@ async function getHistory(req, res) {
             -- (marking them not done could never bring them back)
             AND r.deleted_at IS NULL
             AND l.status IN ('done', 'skipped')
+            -- removed from history by the user (still counts as done)
+            AND l.hidden_at IS NULL
             AND ($2::bigint IS NULL OR r.pet_id = $2)
             AND l.completed_at >= $4
           ORDER BY l.completed_at DESC
@@ -491,4 +535,6 @@ module.exports = {
   logReminder,
   listOccurrences,
   getHistory,
+  hideHistoryEntry,
+  deleteReminderForever,
 };
