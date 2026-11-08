@@ -354,7 +354,7 @@ async function updateListing(req, res) {
     client = await pool.connect();
     await client.query('BEGIN');
     const { rows } = await client.query(
-      'SELECT user_id, price, original_price FROM listings WHERE id = $1 FOR UPDATE',
+      'SELECT user_id, status, price, original_price FROM listings WHERE id = $1 FOR UPDATE',
       [id],
     );
     if (rows.length === 0 || String(rows[0].user_id) !== String(req.userId)) {
@@ -362,6 +362,12 @@ async function updateListing(req, res) {
       client.release();
       client = null;
       return notFound(res);
+    }
+    if (rows[0].status === 'sold') {
+      await client.query('ROLLBACK');
+      client.release();
+      client = null;
+      return bad(res, 'A sold listing can no longer be edited');
     }
 
     const oldPrice = money(rows[0].price);
