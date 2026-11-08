@@ -458,3 +458,105 @@ CREATE INDEX IF NOT EXISTS device_tokens_user_id_idx ON device_tokens (user_id);
 ALTER TABLE bookings DROP CONSTRAINT IF EXISTS bookings_type_check;
 UPDATE bookings SET type = 'hotel' WHERE type = 'hostel';
 ALTER TABLE bookings ADD CONSTRAINT bookings_type_check CHECK (type IN ('vet', 'hotel', 'sitter'));
+
+-- ---------------------------------------------------------------------------
+-- Community : Lost & Found posts and Stray Adoption listings
+-- ---------------------------------------------------------------------------
+
+-- a pet its owner lost , shown in the feed and on the map until it is reunited.
+-- An active post is deleted by the server 60 days after it was made (services/communityCleanup.js).
+CREATE TABLE IF NOT EXISTS lost_found_posts (
+    id                BIGSERIAL PRIMARY KEY,
+    -- the owner who lost the pet
+    user_id           BIGINT       NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    -- only "lost" for now : someone who found a pet chats with the owner from the lost post
+    type              VARCHAR(10)  NOT NULL DEFAULT 'lost' CHECK (type IN ('lost')),
+    pet_name          VARCHAR(60),
+    -- dog , cat , rabbit , hamster , other
+    species           VARCHAR(20)  NOT NULL,
+    breed             VARCHAR(80),
+    colour            VARCHAR(80)  NOT NULL,
+    -- exp : red collar , scar on the left ear
+    special_features  TEXT,
+    -- where it was last seen : the map pin + an optional landmark the owner typed
+    last_seen_lat     DOUBLE PRECISION NOT NULL,
+    last_seen_lng     DOUBLE PRECISION NOT NULL,
+    last_seen_place   VARCHAR(150),
+    last_seen_at      TIMESTAMPTZ  NOT NULL,
+    status            VARCHAR(10)  NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'reunited')),
+    reunited_at       TIMESTAMPTZ,
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS lost_found_posts_user_id_idx ON lost_found_posts (user_id);
+CREATE INDEX IF NOT EXISTS lost_found_posts_status_idx ON lost_found_posts (status, last_seen_at DESC);
+
+-- photos of a lost & found post (up to 5) , the first is the cover
+CREATE TABLE IF NOT EXISTS post_images (
+    id                BIGSERIAL PRIMARY KEY,
+    post_id           BIGINT       NOT NULL REFERENCES lost_found_posts (id) ON DELETE CASCADE,
+    -- 'uploads/community/<uuid>.jpg' (or a full url for seeded posts)
+    url               TEXT         NOT NULL,
+    sort_order        SMALLINT     NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS post_images_post_id_idx ON post_images (post_id);
+
+-- a stray (or rehomed) animal that needs a home , posted by any user
+CREATE TABLE IF NOT EXISTS adoption_animals (
+    id                BIGSERIAL PRIMARY KEY,
+    user_id           BIGINT       NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    name              VARCHAR(60)  NOT NULL,
+    species           VARCHAR(20)  NOT NULL,
+    breed             VARCHAR(80),
+    gender            VARCHAR(10)  NOT NULL DEFAULT 'unknown' CHECK (gender IN ('male', 'female', 'unknown')),
+    -- strays rarely have a birthday , so an estimate in months (exp : 18 = about 1.5 years)
+    age_months        SMALLINT     NOT NULL CHECK (age_months BETWEEN 0 AND 360),
+    vaccinated        BOOLEAN      NOT NULL DEFAULT FALSE,
+    neutered          BOOLEAN      NOT NULL DEFAULT FALSE,
+    health_notes      TEXT,
+    -- exp : {friendly , playful , good_with_kids}
+    temperament       VARCHAR(30)[] NOT NULL DEFAULT '{}',
+    care_needs        TEXT,
+    lat               DOUBLE PRECISION NOT NULL,
+    lng               DOUBLE PRECISION NOT NULL,
+    -- exp : "Taman Tun Dr Ismail" , shown instead of the exact pin
+    area              VARCHAR(150) NOT NULL,
+    status            VARCHAR(10)  NOT NULL DEFAULT 'available' CHECK (status IN ('available', 'adopted')),
+    adopted_by        BIGINT       REFERENCES users (id) ON DELETE SET NULL,
+    adopted_at        TIMESTAMPTZ,
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS adoption_animals_user_id_idx ON adoption_animals (user_id);
+CREATE INDEX IF NOT EXISTS adoption_animals_status_idx ON adoption_animals (status, created_at DESC);
+
+-- photos of an adoption listing (up to 5) , the first is the cover
+CREATE TABLE IF NOT EXISTS adoption_images (
+    id                BIGSERIAL PRIMARY KEY,
+    animal_id         BIGINT       NOT NULL REFERENCES adoption_animals (id) ON DELETE CASCADE,
+    url               TEXT         NOT NULL,
+    sort_order        SMALLINT     NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS adoption_images_animal_id_idx ON adoption_images (animal_id);
+
+-- "Apply to adopt" : one row per person per animal , the talk itself happens in the chat.
+-- The poster picks one applicant on "Mark as adopted" -> approved , the others -> declined.
+CREATE TABLE IF NOT EXISTS adoption_applications (
+    id                BIGSERIAL PRIMARY KEY,
+    animal_id         BIGINT       NOT NULL REFERENCES adoption_animals (id) ON DELETE CASCADE,
+    user_id           BIGINT       NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    status            VARCHAR(10)  NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'declined')),
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    UNIQUE (animal_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS adoption_applications_user_id_idx ON adoption_applications (user_id);
+
+-- community v2 : "bird" was removed from the species choices
+UPDATE lost_found_posts SET species = 'other' WHERE species = 'bird';
+UPDATE adoption_animals SET species = 'other' WHERE species = 'bird';

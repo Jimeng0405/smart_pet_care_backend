@@ -5,8 +5,8 @@
 // with the same email makes a second row. So :
 //   - POST /auth/sync removes old rows with the same email / phone whose Firebase account is gone
 //   - scripts/cleanupUsers.js removes every row whose Firebase account is gone
-// Deleting a row also deletes its pets , reminders , chats , listings (ON DELETE CASCADE)
-// and the listing photo files on disk.
+// Deleting a row also deletes its pets , reminders , chats , listings , community posts
+// (ON DELETE CASCADE) and their photo files on disk.
 
 const pool = require('../config/db');
 const { auth } = require('../config/firebase');
@@ -30,16 +30,26 @@ async function findMissingInFirebase(rows) {
   return missing;
 }
 
-// hard delete users rows + everything that cascades , and their listing photos
-async function deleteUsers(userIds) {
-  if (userIds.length === 0) return 0;
-  const { rows: photos } = await pool.query(
-    `SELECT i.url FROM listing_images i JOIN listings l ON l.id = i.listing_id
-      WHERE l.user_id = ANY($1)`,
+// every photo file of these users : marketplace listings , lost & found posts , adoption listings
+// (read before the rows are deleted , the image rows go with ON DELETE CASCADE)
+async function photoUrlsOfUsers(userIds, db = pool) {
+  const { rows } = await db.query(
+    `SELECT i.url FROM listing_images i JOIN listings l ON l.id = i.listing_id WHERE l.user_id = ANY($1)
+     UNION ALL
+     SELECT i.url FROM post_images i JOIN lost_found_posts p ON p.id = i.post_id WHERE p.user_id = ANY($1)
+     UNION ALL
+     SELECT i.url FROM adoption_images i JOIN adoption_animals a ON a.id = i.animal_id WHERE a.user_id = ANY($1)`,
     [userIds],
   );
+  return rows.map((r) => r.url);
+}
+
+// hard delete users rows + everything that cascades , and their photo files
+async function deleteUsers(userIds) {
+  if (userIds.length === 0) return 0;
+  const photos = await photoUrlsOfUsers(userIds);
   const { rowCount } = await pool.query('DELETE FROM users WHERE id = ANY($1)', [userIds]);
-  deleteListingPhotos(photos.map((p) => p.url));
+  deleteListingPhotos(photos);
   return rowCount;
 }
 
@@ -62,4 +72,4 @@ async function removeStaleDuplicates({ uid, email, phone }) {
   return deleted;
 }
 
-module.exports = { findMissingInFirebase, deleteUsers, removeStaleDuplicates };
+module.exports = { findMissingInFirebase, deleteUsers, removeStaleDuplicates, photoUrlsOfUsers };

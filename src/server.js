@@ -6,6 +6,7 @@
 require('dotenv').config();
 const app = require('./app');
 const { warmUpAuth } = require('./config/firebase');
+const { startCommunityCleanup } = require('./services/communityCleanup');
 
 // use PORT from .env if set, otherwise default to 8000
 const PORT = process.env.PORT || 8000;
@@ -15,4 +16,6 @@ app.listen(PORT, '0.0.0.0', () => {
   console.log(`Smart Pet Care API listening on port ${PORT}`);
   // so the first sign in does not wait for Google's keys
   warmUpAuth();
+  // lost & found posts still open after 60 days are deleted (now , then every hour)
+  startCommunityCleanup();
 });

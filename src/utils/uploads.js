@@ -1,4 +1,4 @@
-// Files uploaded by the app (marketplace listing photos) are saved on this server's disk
+// Files uploaded by the app (marketplace listing photos , community post photos) are saved on this server's disk
 // in <backend>/uploads/... and served at GET /uploads/... (see app.js).
 // The database stores the relative path , exp : 'uploads/listings/3f2a....jpg'
 // so the app can put its own server address in front (emulator / simulator / phone differ).
@@ -10,29 +10,51 @@ const path = require('path');
 // <backend>/uploads
 const UPLOADS_ROOT = path.join(__dirname, '..', '..', 'uploads');
 const LISTINGS_DIR = path.join(UPLOADS_ROOT, 'listings');
+// lost & found posts + adoption listings
+const COMMUNITY_DIR = path.join(UPLOADS_ROOT, 'community');
 
 fs.mkdirSync(LISTINGS_DIR, { recursive: true });
+fs.mkdirSync(COMMUNITY_DIR, { recursive: true });
 
-// only our own listing photo paths are accepted from the app , nothing like '../../.env'
+// only our own photo paths are accepted from the app , nothing like '../../.env'
 const LISTING_PHOTO_PATH = /^uploads\/listings\/[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp)$/;
+const COMMUNITY_PHOTO_PATH = /^uploads\/community\/[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp)$/;
 
 function isListingPhotoPath(value) {
   return typeof value === 'string' && LISTING_PHOTO_PATH.test(value);
 }
 
+function isCommunityPhotoPath(value) {
+  return typeof value === 'string' && COMMUNITY_PHOTO_PATH.test(value);
+}
+
+// any photo this server saved
+function isUploadedPhotoPath(value) {
+  return isListingPhotoPath(value) || isCommunityPhotoPath(value);
+}
+
+function isFullUrl(value) {
+  return typeof value === 'string' && /^https?:\/\/\S+$/.test(value);
+}
+
 // a seeded photo can be a full url , the app's own uploads must be our paths
 function isAcceptedPhotoUrl(value) {
-  return isListingPhotoPath(value) || (typeof value === 'string' && /^https?:\/\/\S+$/.test(value));
+  return isListingPhotoPath(value) || isFullUrl(value);
+}
+
+function isAcceptedCommunityPhotoUrl(value) {
+  return isCommunityPhotoPath(value) || isFullUrl(value);
 }
 
 function photoFileExists(value) {
-  return isListingPhotoPath(value) && fs.existsSync(path.join(UPLOADS_ROOT, '..', value));
+  return isUploadedPhotoPath(value) && fs.existsSync(path.join(UPLOADS_ROOT, '..', value));
 }
 
 // remove photos that are no longer used , errors are only logged (a missing file is fine)
+// (seed-*.jpg files are shared by several seeded rows , so they stay)
 function deleteListingPhotos(urls) {
   for (const url of urls) {
-    if (!isListingPhotoPath(url)) continue;
+    if (!isUploadedPhotoPath(url) || path.basename(url).startsWith('seed-')) continue;
     fs.unlink(path.join(UPLOADS_ROOT, '..', url), (err) => {
       if (err && err.code !== 'ENOENT') console.error('delete photo failed:', url, err.message);
     });
@@ -62,10 +84,15 @@ function absoluteUrl(url) {
 module.exports = {
   UPLOADS_ROOT,
   LISTINGS_DIR,
+  COMMUNITY_DIR,
   isListingPhotoPath,
+  isCommunityPhotoPath,
   isAcceptedPhotoUrl,
+  isAcceptedCommunityPhotoUrl,
   photoFileExists,
   deleteListingPhotos,
+  // same function , a name that fits every kind of photo
+  deleteUploadedPhotos: deleteListingPhotos,
   publicBaseUrl,
   absoluteUrl,
 };

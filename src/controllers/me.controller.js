@@ -5,6 +5,8 @@ const pool = require('../config/db');
 const { normalizePhone } = require('../utils/phone');
 const { auth } = require('../config/firebase');
 const { toUserProfile } = require('./auth.controller');
+const { photoUrlsOfUsers } = require('../services/userCleanup');
+const { deleteUploadedPhotos } = require('../utils/uploads');
 
 const CONTACT_CHANNELS = ['call', 'whatsapp', 'email'];
 const MIN_CONTACT_CHANNELS = 2;
@@ -142,6 +144,8 @@ async function deleteMe(req, res) {
   try {
     // one transaction : if Firebase fails , the database rows come back (ROLLBACK)
     await client.query('BEGIN');
+    // the photo files of my listings / community posts , removed once the rows are gone
+    const photos = await photoUrlsOfUsers([req.userId], client);
     await client.query('DELETE FROM users WHERE id = $1', [req.userId]);
     try {
       await auth.deleteUser(req.firebaseUser.uid);
@@ -150,6 +154,7 @@ async function deleteMe(req, res) {
       if (err.code !== 'auth/user-not-found') throw err;
     }
     await client.query('COMMIT');
+    deleteUploadedPhotos(photos);
     return res.status(200).json({ code: 200, msg: 'Account deleted', data: null });
   } catch (err) {
     await client.query('ROLLBACK');

@@ -22,6 +22,8 @@ const { sittersRouter, sitterRouter } = require('./routes/sitters.routes');
 const reviewsRoutes = require('./routes/reviews.routes');
 const devicesRoutes = require('./routes/devices.routes');
 const placesRoutes = require('./routes/places.routes');
+const lostFoundRoutes = require('./routes/lostFound.routes');
+const adoptionsRoutes = require('./routes/adoptions.routes');
 
 const app = express();
 
@@ -51,7 +53,7 @@ app.use('/reminders', remindersRoutes);
 app.use('/chat', chatRoutes);
 // Marketplace listings , wishlist , ratings (see routes/listings.routes.js)
 app.use('/listings', listingsRoutes);
-// uploaded photos : POST /uploads/listing-photos , then GET /uploads/listings/<file> serves them
+// uploaded photos : POST /uploads/listing-photos (or /community-photos) , then GET /uploads/<folder>/<file> serves them
 app.use('/uploads', uploadsRoutes);
 app.use('/uploads', express.static(UPLOADS_ROOT, { maxAge: '7d', index: false }));
 // public share page of a listing , opens the app (see routes/public.routes.js)
@@ -65,6 +67,9 @@ app.use('/sitter', sitterRouter);
 app.use('/reviews', reviewsRoutes);
 // vet clinics / pet hotels near a point , from OpenStreetMap (see routes/places.routes.js)
 app.use('/places', placesRoutes);
+// Community : lost pets (see routes/lostFound.routes.js) and stray adoption (see routes/adoptions.routes.js)
+app.use('/lost-found', lostFoundRoutes);
+app.use('/adoptions', adoptionsRoutes);
 // FCM tokens for push notifications
 app.use('/devices', devicesRoutes);
 
