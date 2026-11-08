@@ -219,7 +219,7 @@ function validateAnimal(body) {
   if (health.error) return health;
   const care = text(body, 'care_needs', 'care needs', 1000);
   if (care.error) return care;
-  const area = text(body, 'area', 'area', 150, { required: true, min: 2 });
+  const area = text(body, 'area', 'area', 150);
   if (area.error) return area;
 
   const temperament = Array.isArray(body.temperament) ? [...new Set(body.temperament)] : [];
@@ -248,14 +248,15 @@ function validateAnimal(body) {
       care_needs: care.value,
       lat,
       lng,
-      area: area.value,
+      // optional , but the column is NOT NULL -> no area = empty text
+      area: area.value ?? '',
       photos: body.photos,
     },
   };
 }
 
 // POST /adoptions { name , species , breed? , gender , age_months , vaccinated , neutered ,
-//                   health_notes? , temperament: [] , care_needs? , lat , lng , area , photos: [paths] }
+//                   health_notes? , temperament: [] , care_needs? , lat , lng , area? , photos: [paths] }
 async function createAnimal(req, res) {
   const { error, value: v } = validateAnimal(req.body || {});
   if (error) return badRequest(res, error);

@@ -176,7 +176,7 @@ async function getPost(req, res) {
 function validatePost(body) {
   const species = body.species;
   if (!SPECIES.includes(species)) return { error: 'Please choose the species' };
-  const petName = text(body, 'pet_name', 'pet name', 60);
+  const petName = text(body, 'pet_name', 'pet name', 60, { required: true });
   if (petName.error) return petName;
   const breed = text(body, 'breed', 'breed', 80);
   if (breed.error) return breed;
@@ -217,7 +217,7 @@ function validatePost(body) {
   };
 }
 
-// POST /lost-found { species , pet_name? , breed? , colour , special_features? ,
+// POST /lost-found { species , pet_name , breed? , colour , special_features? ,
 //                    last_seen_lat , last_seen_lng , last_seen_place? , last_seen_at , photos: [paths] }
 async function createPost(req, res) {
   const { error, value: v } = validatePost(req.body || {});
