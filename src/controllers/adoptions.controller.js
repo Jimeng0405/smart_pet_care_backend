@@ -48,7 +48,7 @@ const TEMPERAMENTS = [
 ];
 const MAX_AGE_MONTHS = 360;
 
-const NOT_FOUND = 'Animal not found';
+const NOT_FOUND = 'Post not found';
 
 // the columns every card needs
 const CARD_COLUMNS = `
