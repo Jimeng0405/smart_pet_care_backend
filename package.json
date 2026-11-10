@@ -12,9 +12,7 @@
     "db:seed-faqs": "node scripts/seedFaqs.js",
     "db:seed-listings": "node scripts/seedListings.js",
     "db:seed-community": "node scripts/seedCommunity.js",
-    "db:cleanup-users": "node scripts/cleanupUsers.js",
-    "db:seed:sitters": "node scripts/seedSitters.js",
-    "db:make-sitter": "node scripts/makeSitter.js"
+    "db:cleanup-users": "node scripts/cleanupUsers.js"
   },
   "engines": {
     "node": ">=20"
@@ -25,6 +23,7 @@
     "express": "^5.3.0",
     "firebase-admin": "^14.5.0",
     "multer": "^2.5.0",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "stripe": "^23.1.0"
   }
 }

@@ -1,7 +1,7 @@
 // Firebase Admin SDK setup.
 // Initializes Firebase once on the server so we can verify the ID tokens that
 // the mobile app gets after signing in. Exports the Auth , Messaging (push)
-// and Firestore (booking chat rooms) services.
+// and Firestore (Messages chats , in-app notifications) services.
 
 const fs = require('fs');
 const https = require('https');
@@ -50,5 +50,5 @@ async function warmUpAuth() {
 }
 
 // auth.verifyIdToken(...) is used by middleware/verifyFirebaseToken.js
-// messaging : utils/push.js , firestore : utils/chat.js
+// messaging : utils/push.js , firestore : Messages chats + utils/notify.js
 module.exports = { auth, messaging: getMessaging(), firestore: getFirestore(), warmUpAuth };

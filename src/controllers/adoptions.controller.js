@@ -9,7 +9,6 @@
 
 const pool = require('../config/db');
 const { deleteUploadedPhotos } = require('../utils/uploads');
-const { sendToUser } = require('../utils/push');
 const { notifyUser } = require('../utils/notify');
 const { badRequest, notFound, forbidden, serverError, parseId } = require('../utils/request');
 const {
@@ -388,12 +387,7 @@ async function applyToAdopt(req, res) {
       ]);
       const name = me[0]?.name || FALLBACK_NAME;
       const body = `${name} would like to adopt ${animal.name}`;
-      // not awaited , a failed push / notification never fails the application
-      sendToUser(animal.user_id, {
-        title: 'New adoption application',
-        body,
-        data: { type: 'adoption_application', animal_id: id },
-      });
+      // the bell + a push , not awaited : a failed notification never fails the application
       notifyUser(animal.poster_uid, {
         type: 'adoption_application',
         title: 'New adoption application',
@@ -500,11 +494,7 @@ async function markAdopted(req, res) {
     const detail = await loadDetail(id, req.userId);
     if (adopterNotified) {
       const body = `${detail.poster.name} approved you to adopt ${detail.name}!`;
-      sendToUser(adopterId, {
-        title: 'Adoption approved 🎉',
-        body,
-        data: { type: 'adoption_approved', animal_id: id },
-      });
+      // the bell + a push
       notifyUser(adopterNotified, {
         type: 'adoption_approved',
         title: 'Adoption approved 🎉',

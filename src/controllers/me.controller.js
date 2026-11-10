@@ -7,6 +7,7 @@ const { auth } = require('../config/firebase');
 const { toUserProfile } = require('./auth.controller');
 const { photoUrlsOfUsers } = require('../services/userCleanup');
 const { deleteUploadedPhotos } = require('../utils/uploads');
+const { cancelForDeletedAccount } = require('../services/sitterSubscription');
 
 const CONTACT_CHANNELS = ['call', 'whatsapp', 'email'];
 const MIN_CONTACT_CHANNELS = 2;
@@ -144,6 +145,8 @@ async function deleteMe(req, res) {
   try {
     // one transaction : if Firebase fails , the database rows come back (ROLLBACK)
     await client.query('BEGIN');
+    // first : once the row is gone there is no way to find the subscription to stop it
+    await cancelForDeletedAccount(req.userId);
     // the photo files of my listings / community posts , removed once the rows are gone
     const photos = await photoUrlsOfUsers([req.userId], client);
     await client.query('DELETE FROM users WHERE id = $1', [req.userId]);

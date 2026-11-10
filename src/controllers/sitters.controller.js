@@ -1,6 +1,6 @@
 // Handlers for the /sitters routes (owners browsing sitters)
-// and /sitter (the signed in user's own sitter profile , availability and requests).
-// Only approved sitters are listed , approval is done by the admin (website).
+// and /sitter (the signed in user's own sitter profile and requests).
+// Only sitters with an active subscription are listed (see services/sitterSubscription.js).
 
 const pool = require('../config/db');
 const {
@@ -12,18 +12,23 @@ const {
   optionalNumber,
   distanceKm,
 } = require('../utils/request');
-const { isValidDate } = require('../utils/occurrences');
+const {
+  SITTER_ACTIVE,
+  SubscriptionError,
+  createCheckoutUrl,
+  syncUser,
+  setCancelAtPeriodEnd,
+} = require('../services/sitterSubscription');
 
 const SERVICES = ['home_visit', 'feeding', 'walking', 'overnight', 'sitter_place'];
 const UNITS = ['visit', 'hour', 'night'];
 const REVIEW_LIMIT = 20;
-// how far ahead the profile shows the unavailable days
-const AVAILABILITY_DAYS = 120;
 
 // profile + user + rating + services , one row per sitter
 const SITTER_SELECT = `
   SELECT sp.id, sp.user_id, u.name, u.avatar, sp.bio, sp.experience_years, sp.animal_types,
-         sp.service_area, sp.lat, sp.lng, sp.approved,
+         sp.service_area, sp.lat, sp.lng, ${SITTER_ACTIVE} AS active,
+         sp.subscription_status, sp.subscription_period_end, sp.subscription_cancel_at_period_end,
          COALESCE(r.rating, 0) AS rating, COALESCE(r.review_count, 0) AS review_count,
          COALESCE(s.services, '[]') AS services, s.min_price
     FROM sitter_profiles sp
@@ -52,7 +57,7 @@ function toSitter(row, origin = null) {
     service_area: row.service_area,
     lat: row.lat,
     lng: row.lng,
-    approved: row.approved,
+    active: row.active,
     rating: Math.round(Number(row.rating) * 10) / 10,
     review_count: row.review_count,
     min_price: row.min_price === null ? null : Number(row.min_price),
@@ -64,24 +69,23 @@ function toSitter(row, origin = null) {
   };
 }
 
-// GET /sitters?lat=3.1&lng=101.6&q=subang&service=walking&animal=dog&max_price=50&min_rating=4&date=2026-11-20
-// -> approved sitters (not yourself) , nearest first when lat / lng are sent , else best rated
+// GET /sitters?lat=3.1&lng=101.6&q=subang&service=walking&animal=dog&max_price=50&min_rating=4
+// -> subscribed sitters (not yourself) , nearest first when lat / lng are sent , else best rated
 async function listSitters(req, res) {
-  const where = ['sp.approved', 'sp.user_id <> $1'];
+  const where = [SITTER_ACTIVE, 'sp.user_id <> $1'];
   const params = [req.userId];
   const add = (sql, value) => {
     params.push(value);
     where.push(sql.replaceAll('?', `$${params.length}`));
   };
 
-  const { q, service, animal, date } = req.query;
+  const { q, service, animal } = req.query;
   const maxPrice = optionalNumber(req.query.max_price);
   const minRating = optionalNumber(req.query.min_rating);
   const lat = optionalNumber(req.query.lat);
   const lng = optionalNumber(req.query.lng);
 
   if (service && !SERVICES.includes(service)) return badRequest(res, 'Invalid service');
-  if (date && !isValidDate(date)) return badRequest(res, 'Invalid date, use YYYY-MM-DD');
   if ([maxPrice, minRating, lat, lng].some(Number.isNaN)) return badRequest(res, 'Invalid number');
 
   if (q && String(q).trim()) {
@@ -101,9 +105,6 @@ async function listSitters(req, res) {
     where.push(`${sql})`);
   } else if (maxPrice !== null) {
     add('EXISTS (SELECT 1 FROM sitter_services ss WHERE ss.sitter_id = sp.id AND ss.price <= ?)', maxPrice);
-  }
-  if (date) {
-    add('NOT EXISTS (SELECT 1 FROM sitter_unavailable_dates d WHERE d.sitter_id = sp.id AND d.date = ?)', date);
   }
 
   try {
@@ -142,19 +143,7 @@ async function loadReviews(sitterId) {
   }));
 }
 
-// future unavailable days as 'YYYY-MM-DD'
-async function loadUnavailableDates(sitterId) {
-  const { rows } = await pool.query(
-    `SELECT to_char(date, 'YYYY-MM-DD') AS date
-       FROM sitter_unavailable_dates
-      WHERE sitter_id = $1 AND date >= CURRENT_DATE - 1 AND date <= CURRENT_DATE + ${AVAILABILITY_DAYS}
-      ORDER BY date`,
-    [sitterId],
-  );
-  return rows.map((r) => r.date);
-}
-
-// GET /sitters/:id?lat&lng -> profile , services , latest reviews , unavailable days
+// GET /sitters/:id?lat&lng -> profile , services , latest reviews
 async function getSitter(req, res) {
   const id = parseId(req.params.id);
   if (!id) return badRequest(res, 'Invalid id');
@@ -162,9 +151,9 @@ async function getSitter(req, res) {
   const lng = optionalNumber(req.query.lng);
 
   try {
-    // your own profile is visible before it is approved
+    // your own profile is visible without a subscription
     const { rows } = await pool.query(
-      `${SITTER_SELECT} WHERE sp.id = $1 AND (sp.approved OR sp.user_id = $2)`,
+      `${SITTER_SELECT} WHERE sp.id = $1 AND (${SITTER_ACTIVE} OR sp.user_id = $2)`,
       [id, req.userId],
     );
     if (rows.length === 0) return notFound(res, 'Sitter not found');
@@ -172,7 +161,6 @@ async function getSitter(req, res) {
     const origin = Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
     const sitter = toSitter(rows[0], origin);
     sitter.reviews = await loadReviews(id);
-    sitter.unavailable_dates = await loadUnavailableDates(id);
     sitter.is_me = String(rows[0].user_id) === String(req.userId);
 
     return res.status(200).json({ code: 200, msg: 'OK', data: sitter });
@@ -187,14 +175,25 @@ async function loadMyProfile(userId) {
   return rows[0] || null;
 }
 
-// GET /sitter/me -> my sitter profile (approved or not) , null when I am not a sitter
+// my profile as the app sees it : the public fields + my subscription
+async function myProfileResponse(userId) {
+  const row = await loadMyProfile(userId);
+  if (!row) return null;
+  const sitter = toSitter(row);
+  sitter.subscription = row.subscription_status
+    ? {
+        status: row.subscription_status,
+        period_end: row.subscription_period_end ? new Date(row.subscription_period_end).toISOString() : null,
+        cancel_at_period_end: row.subscription_cancel_at_period_end,
+      }
+    : null;
+  return sitter;
+}
+
+// GET /sitter/me -> my sitter profile (subscribed or not) , null when I have none
 async function getMyProfile(req, res) {
   try {
-    const row = await loadMyProfile(req.userId);
-    if (!row) return res.status(200).json({ code: 200, msg: 'OK', data: null });
-    const sitter = toSitter(row);
-    sitter.unavailable_dates = await loadUnavailableDates(row.id);
-    return res.status(200).json({ code: 200, msg: 'OK', data: sitter });
+    return res.status(200).json({ code: 200, msg: 'OK', data: await myProfileResponse(req.userId) });
   } catch (err) {
     return serverError(res, 'getMyProfile', err);
   }
@@ -202,7 +201,7 @@ async function getMyProfile(req, res) {
 
 // PUT /sitter/me { bio , experience_years , animal_types , service_area , lat , lng ,
 //                  services: [{ service , price , unit }] }
-// -> creates or updates my profile , a new profile waits for the admin's approval
+// -> creates or updates my profile , it is listed once the subscription is paid
 async function saveMyProfile(req, res) {
   const body = req.body || {};
   const values = {};
@@ -262,7 +261,7 @@ async function saveMyProfile(req, res) {
     }
     await client.query('COMMIT');
 
-    const sitter = toSitter(await loadMyProfile(req.userId));
+    const sitter = await myProfileResponse(req.userId);
     return res.status(200).json({ code: 200, msg: 'Sitter profile saved', data: sitter });
   } catch (err) {
     await client.query('ROLLBACK');
@@ -272,46 +271,61 @@ async function saveMyProfile(req, res) {
   }
 }
 
-// PUT /sitter/availability { dates: ['2026-11-20', ...] }
-// -> replaces my unavailable days from today on (past days are kept)
-async function saveAvailability(req, res) {
-  const dates = Array.isArray(req.body?.dates) ? [...new Set(req.body.dates)] : null;
-  if (!dates) return badRequest(res, 'dates must be a list');
-  if (dates.some((d) => !isValidDate(d))) return badRequest(res, 'Invalid date, use YYYY-MM-DD');
-  if (dates.length > 366) return badRequest(res, 'Too many dates');
+// a subscription call failed : what the user is told
+function subscriptionFailed(res, name, err) {
+  if (err instanceof SubscriptionError) return badRequest(res, err.message);
+  if (err.code === 'stripe_not_configured') {
+    console.error(`${name}: set STRIPE_SECRET_KEY in .env`);
+    return res.status(503).json({ code: 503, msg: 'Payments are not set up on the server yet', data: null });
+  }
+  return serverError(res, name, err);
+}
 
-  const client = await pool.connect();
+// POST /sitter/subscription/checkout -> { url } of the Stripe payment page
+async function startCheckout(req, res) {
   try {
-    const { rows } = await client.query('SELECT id FROM sitter_profiles WHERE user_id = $1', [req.userId]);
-    if (rows.length === 0) return notFound(res, 'You are not a sitter');
-    const sitterId = rows[0].id;
+    const url = await createCheckoutUrl(req.userId);
+    return res.status(200).json({ code: 200, msg: 'OK', data: { url } });
+  } catch (err) {
+    return subscriptionFailed(res, 'startCheckout', err);
+  }
+}
 
-    await client.query('BEGIN');
-    // CURRENT_DATE - 1 : the phone may be a day behind the server
-    await client.query(
-      'DELETE FROM sitter_unavailable_dates WHERE sitter_id = $1 AND date >= CURRENT_DATE - 1',
-      [sitterId],
-    );
-    if (dates.length > 0) {
-      await client.query(
-        `INSERT INTO sitter_unavailable_dates (sitter_id, date)
-         SELECT $1, d FROM unnest($2::date[]) d
-         ON CONFLICT DO NOTHING`,
-        [sitterId, dates],
-      );
-    }
-    await client.query('COMMIT');
+// POST /sitter/subscription/sync -> my profile with the latest state from Stripe
+async function syncSubscription(req, res) {
+  try {
+    await syncUser(req.userId);
+    return res.status(200).json({ code: 200, msg: 'OK', data: await myProfileResponse(req.userId) });
+  } catch (err) {
+    return subscriptionFailed(res, 'syncSubscription', err);
+  }
+}
 
+// POST /sitter/subscription/cancel : stays active until the paid period ends
+async function cancelSubscription(req, res) {
+  try {
+    await setCancelAtPeriodEnd(req.userId, true);
     return res.status(200).json({
       code: 200,
-      msg: 'Availability saved',
-      data: await loadUnavailableDates(sitterId),
+      msg: 'Subscription cancelled',
+      data: await myProfileResponse(req.userId),
     });
   } catch (err) {
-    await client.query('ROLLBACK').catch(() => {});
-    return serverError(res, 'saveAvailability', err);
-  } finally {
-    client.release();
+    return subscriptionFailed(res, 'cancelSubscription', err);
+  }
+}
+
+// POST /sitter/subscription/resume : changed their mind before the period ended
+async function resumeSubscription(req, res) {
+  try {
+    await setCancelAtPeriodEnd(req.userId, false);
+    return res.status(200).json({
+      code: 200,
+      msg: 'Subscription will keep renewing',
+      data: await myProfileResponse(req.userId),
+    });
+  } catch (err) {
+    return subscriptionFailed(res, 'resumeSubscription', err);
   }
 }
 
@@ -321,5 +335,8 @@ module.exports = {
   getSitter,
   getMyProfile,
   saveMyProfile,
-  saveAvailability,
+  startCheckout,
+  syncSubscription,
+  cancelSubscription,
+  resumeSubscription,
 };

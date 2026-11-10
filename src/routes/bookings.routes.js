@@ -10,10 +10,7 @@ const {
   cancelBooking,
   acceptBooking,
   rejectBooking,
-  startBooking,
   completeBooking,
-  openChat,
-  notifyChat,
 } = require('../controllers/bookings.controller');
 
 const router = express.Router();
@@ -29,14 +26,9 @@ router.post('/', createBooking);
 router.get('/:id', getBooking);
 // POST /bookings/:id/cancel { reason? } -> owner
 router.post('/:id/cancel', cancelBooking);
-// POST /bookings/:id/accept|reject|start|complete { note? } -> sitter
+// POST /bookings/:id/accept|reject|complete { note? } -> sitter , complete only once it has started
 router.post('/:id/accept', acceptBooking);
 router.post('/:id/reject', rejectBooking);
-router.post('/:id/start', startBooking);
 router.post('/:id/complete', completeBooking);
-// POST /bookings/:id/chat -> the Firestore chat room of a sitter booking (owner or sitter)
-router.post('/:id/chat', openChat);
-// POST /bookings/:id/chat/notify { text } -> push the message to the other side
-router.post('/:id/chat/notify', notifyChat);
 
 module.exports = router;

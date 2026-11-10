@@ -334,7 +334,7 @@ ALTER TABLE reminder_logs ADD COLUMN IF NOT EXISTS hidden_at TIMESTAMPTZ;
 -- and sitter bookings made in the app (pending -> accepted -> in progress -> completed)
 -- ---------------------------------------------------------------------------
 
--- a user who also works as a pet sitter , only approved ones are listed
+-- a user who also works as a pet sitter , only ones with an active subscription are listed
 CREATE TABLE IF NOT EXISTS sitter_profiles (
     id                BIGSERIAL PRIMARY KEY,
     user_id           BIGINT       NOT NULL UNIQUE REFERENCES users (id) ON DELETE CASCADE,
@@ -346,11 +346,22 @@ CREATE TABLE IF NOT EXISTS sitter_profiles (
     service_area      VARCHAR(150),
     lat               DOUBLE PRECISION,
     lng               DOUBLE PRECISION,
-    -- set by the admin (website) , the verified badge
-    approved          BOOLEAN      NOT NULL DEFAULT FALSE,
     created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     updated_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
+
+-- becoming a sitter is a paid Stripe subscription (it replaced the admin's approval)
+ALTER TABLE sitter_profiles DROP COLUMN IF EXISTS approved;
+ALTER TABLE sitter_profiles
+    ADD COLUMN IF NOT EXISTS stripe_customer_id                VARCHAR(255),
+    ADD COLUMN IF NOT EXISTS stripe_subscription_id            VARCHAR(255),
+    -- Stripe's status , active = listed , NULL = never subscribed
+    ADD COLUMN IF NOT EXISTS subscription_status               VARCHAR(30),
+    -- paid until
+    ADD COLUMN IF NOT EXISTS subscription_period_end           TIMESTAMPTZ,
+    -- cancelled in the app , stays active until subscription_period_end
+    ADD COLUMN IF NOT EXISTS subscription_cancel_at_period_end BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE INDEX IF NOT EXISTS sitter_profiles_stripe_customer_idx ON sitter_profiles (stripe_customer_id);
 
 -- what a sitter offers and the price of one unit
 CREATE TABLE IF NOT EXISTS sitter_services (
@@ -364,12 +375,8 @@ CREATE TABLE IF NOT EXISTS sitter_services (
     UNIQUE (sitter_id, service)
 );
 
--- days the sitter can't take bookings
-CREATE TABLE IF NOT EXISTS sitter_unavailable_dates (
-    sitter_id         BIGINT       NOT NULL REFERENCES sitter_profiles (id) ON DELETE CASCADE,
-    date              DATE         NOT NULL,
-    PRIMARY KEY (sitter_id, date)
-);
+-- sitter days off were removed (the sitter rejects a request instead)
+DROP TABLE IF EXISTS sitter_unavailable_dates;
 
 CREATE TABLE IF NOT EXISTS bookings (
     id                BIGSERIAL PRIMARY KEY,

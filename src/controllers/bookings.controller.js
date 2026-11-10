@@ -3,7 +3,8 @@
 // vet / hotel : not partners of the app , the owner books by phone and saves it here
 //   -> saved as accepted , becomes completed by itself once the visit / stay has passed
 // sitter       : booked in the app
-//   -> pending -> accepted / rejected -> in_progress -> completed , or cancelled by the owner
+//   -> pending -> accepted / rejected -> completed (once it has started) , or cancelled by the owner
+//      (in_progress is only on older bookings , they can still be completed)
 //
 // Every status change is written to booking_status_logs (the timeline on the detail page)
 // and pushed to the other side (owner <-> sitter).
@@ -22,7 +23,8 @@ const {
 } = require('../utils/request');
 const { parseTzOffset } = require('../utils/occurrences');
 const { sendToUser } = require('../utils/push');
-const { ensureChatRoom } = require('../utils/chat');
+const { notifyUser } = require('../utils/notify');
+const { SITTER_ACTIVE } = require('../services/sitterSubscription');
 
 const TYPES = ['vet', 'hotel', 'sitter'];
 const HOUR_MS = 60 * 60 * 1000;
@@ -106,11 +108,14 @@ function toBooking(row, viewerId) {
     owner_name: row.owner_name,
     owner_phone: row.owner_phone,
     owner_avatar: row.owner_avatar,
+    // Firebase uids , the app opens the chat in Messages with the other one
+    owner_uid: row.owner_uid,
+    sitter_uid: row.sitter_uid,
     pets: (row.pets || []).map((p) => ({ ...p, id: Number(p.id) })),
     review: row.review_rating ? { rating: row.review_rating, comment: row.review_comment } : null,
     can_cancel: isOwner && canCancel(row),
     can_review: isOwner && row.type === 'sitter' && row.status === 'completed' && !row.review_rating,
-    // chat room id in Firestore (booking_chats/{id}) , sitter bookings only
+    // sitter bookings : owner and sitter can chat in Messages
     has_chat: row.type === 'sitter' && row.sitter_user_id !== null,
     created_at: iso(row.created_at),
   };
@@ -348,7 +353,7 @@ async function checkSitterBooking(client, userId, b, pets) {
   const { rows } = await client.query(
     `SELECT sp.id, sp.user_id, sp.animal_types, u.name, u.firebase_uid
        FROM sitter_profiles sp JOIN users u ON u.id = sp.user_id
-      WHERE sp.id = $1 AND sp.approved`,
+      WHERE sp.id = $1 AND ${SITTER_ACTIVE}`,
     [b.sitterId],
   );
   const sitter = rows[0];
@@ -365,14 +370,6 @@ async function checkSitterBooking(client, userId, b, pets) {
   const animals = (sitter.animal_types || []).map((a) => a.toLowerCase());
   const other = pets.find((p) => animals.length > 0 && !animals.includes(String(p.species).toLowerCase()));
   if (other) return { error: `This sitter doesn't take care of ${other.species.toLowerCase()}s` };
-
-  const days = localDays(b.startAt, b.endAt, b.tzOffset);
-  const { rows: blocked } = await client.query(
-    `SELECT to_char(date, 'YYYY-MM-DD') AS date FROM sitter_unavailable_dates
-      WHERE sitter_id = $1 AND date = ANY($2::date[]) ORDER BY date LIMIT 1`,
-    [b.sitterId, days],
-  );
-  if (blocked.length > 0) return { error: `The sitter is not available on ${blocked[0].date}` };
 
   return { sitter, service: services[0] };
 }
@@ -453,14 +450,15 @@ async function createBooking(req, res) {
 
     const row = await loadBooking(bookingId, req.userId);
     if (sitter) {
-      await ensureChatRoom(bookingId, { uid: row.owner_uid, name: row.owner_name }, {
-        uid: sitter.firebase_uid,
-        name: sitter.name,
-      });
-      sendToUser(sitter.user_id, {
+      // the bell on Home + a push
+      notifyUser(sitter.firebase_uid, {
+        type: 'booking_request',
         title: 'New booking request',
-        body: `${row.owner_name || 'A pet owner'} : ${bookingLabel(row)}`,
-        data: { type: 'booking', booking_id: bookingId, role: 'sitter' },
+        body: `${row.owner_name || 'A pet owner'} wants to book you : ${bookingLabel(row)}`,
+        booking_id: Number(bookingId),
+        actor_uid: row.owner_uid || null,
+        actor_name: row.owner_name || null,
+        actor_avatar: row.owner_avatar || null,
       });
     }
 
@@ -535,13 +533,20 @@ async function cancelBooking(req, res) {
 const SITTER_ACTIONS = {
   accept: { from: 'pending', to: 'accepted', title: 'Booking accepted', verb: 'accepted' },
   reject: { from: 'pending', to: 'rejected', title: 'Booking rejected', verb: 'rejected' },
-  start: { from: 'accepted', to: 'in_progress', title: 'Booking started', verb: 'started' },
-  complete: { from: 'in_progress', to: 'completed', title: 'Booking completed', verb: 'completed' },
+  // in_progress : bookings started before the Start step was removed
+  complete: {
+    from: ['accepted', 'in_progress'],
+    to: 'completed',
+    title: 'Booking completed',
+    verb: 'completed',
+    afterStart: true,
+  },
 };
 
-// POST /bookings/:id/accept|reject|start|complete { note? } -> the sitter moves the booking on
+// POST /bookings/:id/accept|reject|complete { note? } -> the sitter moves the booking on
 function sitterAction(action) {
   const step = SITTER_ACTIONS[action];
+  const from = [].concat(step.from);
   return async function handler(req, res) {
     const id = parseId(req.params.id);
     if (!id) return badRequest(res, 'Invalid id');
@@ -555,15 +560,19 @@ function sitterAction(action) {
       if (String(row.sitter_user_id) !== String(req.userId)) {
         return forbidden(res, 'Only the sitter can do this');
       }
-      if (row.status !== step.from) {
+      if (!from.includes(row.status)) {
         return badRequest(res, `This booking is ${row.status.replace('_', ' ')}, it can't be ${step.verb}`);
+      }
+      // a job can't be completed before it begins
+      if (step.afterStart && new Date(row.start_at) > new Date()) {
+        return badRequest(res, 'You can mark this booking as completed once it has started');
       }
 
       await client.query('BEGIN');
       // status in WHERE : two taps at once only change it once
       const { rowCount } = await client.query(
-        'UPDATE bookings SET status = $2, updated_at = NOW() WHERE id = $1 AND status = $3',
-        [id, step.to, step.from],
+        'UPDATE bookings SET status = $2, updated_at = NOW() WHERE id = $1 AND status = ANY($3)',
+        [id, step.to, from],
       );
       if (rowCount === 0) {
         await client.query('ROLLBACK');
@@ -587,60 +596,6 @@ function sitterAction(action) {
       client.release();
     }
   };
-}
-
-// POST /bookings/:id/chat -> makes sure the Firestore room exists before the app opens it
-// (the room is also made with the booking , this covers Firestore being enabled later)
-async function openChat(req, res) {
-  const id = parseId(req.params.id);
-  if (!id) return badRequest(res, 'Invalid id');
-
-  try {
-    const row = await loadBooking(id, req.userId);
-    if (!row) return notFound(res, 'Booking not found');
-    if (row.type !== 'sitter' || !row.sitter_uid) return badRequest(res, 'This booking has no chat');
-
-    const ok = await ensureChatRoom(
-      id,
-      { uid: row.owner_uid, name: row.owner_name },
-      { uid: row.sitter_uid, name: row.sitter_name },
-    );
-    if (!ok) {
-      return res.status(503).json({ code: 503, msg: 'Chat is not available right now', data: null });
-    }
-    const isOwner = String(row.user_id) === String(req.userId);
-    return res.status(200).json({
-      code: 200,
-      msg: 'OK',
-      data: { chat_id: String(id), other_name: isOwner ? row.sitter_name : row.owner_name },
-    });
-  } catch (err) {
-    return serverError(res, 'openChat', err);
-  }
-}
-
-// POST /bookings/:id/chat/notify { text } -> push a new chat message to the other side
-// (messages are written to Firestore by the app , this only sends the push)
-async function notifyChat(req, res) {
-  const id = parseId(req.params.id);
-  if (!id) return badRequest(res, 'Invalid id');
-  const text = optionalText(req.body, 'text', 2000);
-  if (text.error || !text.value) return badRequest(res, text.error || 'text is required');
-
-  try {
-    const row = await loadBooking(id, req.userId);
-    if (!row || row.type !== 'sitter' || !row.sitter_user_id) return notFound(res, 'Booking not found');
-    const isOwner = String(row.user_id) === String(req.userId);
-    const preview = text.value.length > 120 ? `${text.value.slice(0, 117)}...` : text.value;
-    sendToUser(isOwner ? row.sitter_user_id : row.user_id, {
-      title: (isOwner ? row.owner_name : row.sitter_name) || 'New message',
-      body: preview,
-      data: { type: 'chat', booking_id: id, role: isOwner ? 'sitter' : 'owner' },
-    });
-    return res.status(200).json({ code: 200, msg: 'OK', data: null });
-  } catch (err) {
-    return serverError(res, 'notifyChat', err);
-  }
 }
 
 // POST /reviews { booking_id , rating 1-5 , comment? } -> review a completed sitter booking once
@@ -689,11 +644,8 @@ module.exports = {
   cancelBooking,
   acceptBooking: sitterAction('accept'),
   rejectBooking: sitterAction('reject'),
-  startBooking: sitterAction('start'),
   completeBooking: sitterAction('complete'),
   createReview,
-  openChat,
-  notifyChat,
   // exported for tests
   canCancel,
   sitterPrice,

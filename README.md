@@ -202,8 +202,10 @@ Same auth as above.
 - **Vet / hotel** are not partners of the app. The owner finds them on the map (OpenStreetMap), calls,
   then saves the booking: it is stored as `accepted`, an `appointment` reminder is added per pet
   (`create_reminder: false` to skip), and it turns `completed` by itself once the visit / check-out has passed.
-- **Sitter** bookings are made in the app: `pending` → `accepted` / `rejected` → `in_progress` → `completed`,
-  or `cancelled` by the owner. Every change is logged (`booking_status_logs`) and pushed to the other side.
+- **Sitter** bookings are made in the app: `pending` → `accepted` / `rejected` → `completed`,
+  or `cancelled` by the owner. The sitter can complete it only once its start time has passed.
+  Older bookings may still be `in_progress` and can be completed the same way.
+  Every change is logged (`booking_status_logs`) and pushed to the other side.
 - **Cancel policy**: vet / hotel while still coming; sitter while `pending`, or `accepted` and more than 24h before start.
 - **Price** of a sitter booking is worked out on the server: `hour` = started hours, `night` = started 24h blocks,
   `visit` = one per local day.
@@ -214,15 +216,17 @@ Same auth as above.
 | `GET /bookings/:id` | One booking (owner or sitter) + `timeline: [{ status, note, created_at }]` |
 | `POST /bookings` | See bodies below → `201` |
 | `POST /bookings/:id/cancel` | `{ reason? }`, owner only |
-| `POST /bookings/:id/accept\|reject\|start\|complete` | `{ note? }`, the sitter only |
-| `POST /bookings/:id/chat` | Makes sure the Firestore chat room `booking_chats/{id}` exists → `{ chat_id, other_name }` |
-| `POST /bookings/:id/chat/notify` | `{ text }` push a chat message (written to Firestore by the app) to the other side |
+| `POST /bookings/:id/accept\|reject\|complete` | `{ note? }`, the sitter only; complete once the start time has passed |
+| `POST /messages/:chatId/notify` | `{ text }` push a new Messages chat message (written to Firestore `chats/{id}` by the app) to the other member, unless they turned chat notifications off |
 | `POST /reviews` | `{ booking_id, rating: 1-5, comment? }`, once per completed sitter booking |
-| `GET /sitters?lat&lng&q&service&animal&max_price&min_rating&date=YYYY-MM-DD` | Approved sitters (not yourself), nearest first with `distance_km` |
-| `GET /sitters/:id?lat&lng` | Profile + `services`, `reviews` (latest 20), `unavailable_dates` |
-| `GET /sitter/me` | My sitter profile, `null` when I am not a sitter |
-| `PUT /sitter/me` | `{ bio, experience_years, animal_types, service_area, lat, lng, services: [{ service, price, unit }] }`, a new profile waits for approval |
-| `PUT /sitter/availability` | `{ dates: ["2026-11-20"] }` replaces my unavailable days from today on |
+| `GET /sitters?lat&lng&q&service&animal&max_price&min_rating` | Sitters with an active subscription (not yourself), nearest first with `distance_km` |
+| `GET /sitters/:id?lat&lng` | Profile + `services`, `reviews` (latest 20) |
+| `GET /sitter/me` | My sitter profile + `subscription: { status, period_end, cancel_at_period_end }`, `null` when I have no profile |
+| `PUT /sitter/me` | `{ bio, experience_years, animal_types, service_area, lat, lng, services: [{ service, price, unit }] }`, listed once the subscription is paid |
+| `POST /sitter/subscription/checkout` | RM19.90 / month → `{ url }` of the Stripe payment page |
+| `POST /sitter/subscription/sync` | Reads the latest state from Stripe → my profile |
+| `POST /sitter/subscription/cancel` / `resume` | Stop / keep renewing at the end of the paid period → my profile |
+| `POST /stripe/webhook` | Stripe events, checked with `STRIPE_WEBHOOK_SECRET` (no sign in) |
 | `GET /sitter/requests` | Bookings made with me as the sitter |
 | `GET /places?type=vet\|hotel&lat&lng&radius=2000\|5000\|10000\|20000` | Vet clinics / pet hotels (OpenStreetMap data) via the Geoapify Places API (`GEOAPIFY_API_KEY`, free key), falling back to the public Overpass servers; cached 24h per ~1 km → `{ elements }` |
 | `POST /devices` / `DELETE /devices` | `{ token, platform }` FCM token of this phone (push) |
@@ -242,9 +246,9 @@ Services: `home_visit`, `feeding`, `walking`, `overnight`, `sitter_place`; units
 
 ### Demo data & setup
 
-- `npm run db:seed:sitters -- [lat] [lng]` : 5 approved demo sitters with reviews around a location (default Kuala Lumpur)
-- `npm run db:make-sitter -- <email>` : approve a real account as a sitter (stands in for the admin website),
-  sign in with it on a second phone to accept / start / complete bookings
+- **Sitter subscription** uses Stripe in test mode: set `STRIPE_SECRET_KEY` (`sk_test_...`), run
+  `stripe listen --forward-to localhost:8000/stripe/webhook` and put the `whsec_...` it prints in `STRIPE_WEBHOOK_SECRET`.
+  Pay with the test card `4242 4242 4242 4242`, any future expiry and any CVC.
 - **Chat** needs Cloud Firestore: Firebase console → Firestore Database → Create database,
   then deploy `firestore.rules` from the mobile repo
 - **Push** uses FCM through the same service account; iOS also needs an APNs key in Firebase console → Cloud Messaging

@@ -24,11 +24,15 @@ const devicesRoutes = require('./routes/devices.routes');
 const placesRoutes = require('./routes/places.routes');
 const lostFoundRoutes = require('./routes/lostFound.routes');
 const adoptionsRoutes = require('./routes/adoptions.routes');
+const stripeRoutes = require('./routes/stripe.routes');
+const messagesRoutes = require('./routes/messages.routes');
 
 const app = express();
 
 // allow requests from any origin (the mobile app / web clients)
 app.use(cors());
+// before express.json() : the Stripe webhook needs the raw body (see routes/stripe.routes.js)
+app.use('/stripe', stripeRoutes);
 // parse JSON request bodies into req.body
 app.use(express.json());
 
@@ -72,6 +76,8 @@ app.use('/lost-found', lostFoundRoutes);
 app.use('/adoptions', adoptionsRoutes);
 // FCM tokens for push notifications
 app.use('/devices', devicesRoutes);
+// pushes for the chats in Messages (see routes/messages.routes.js)
+app.use('/messages', messagesRoutes);
 
 // unknown route
 // registered last, so it only runs when no route above matched
