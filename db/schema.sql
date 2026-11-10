@@ -567,3 +567,20 @@ CREATE INDEX IF NOT EXISTS adoption_applications_user_id_idx ON adoption_applica
 -- community v2 : "bird" was removed from the species choices
 UPDATE lost_found_posts SET species = 'other' WHERE species = 'bird';
 UPDATE adoption_animals SET species = 'other' WHERE species = 'bird';
+
+-- Expenses (Profile) : money in / out the owner writes down , one row per entry.
+-- spent_on is the phone's local day (no time) , the calendar groups by it.
+CREATE TABLE IF NOT EXISTS expenses (
+    id                BIGSERIAL PRIMARY KEY,
+    user_id           BIGINT        NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    kind              VARCHAR(10)   NOT NULL CHECK (kind IN ('income', 'expense')),
+    amount            NUMERIC(10,2) NOT NULL CHECK (amount > 0),
+    -- exp : food , vet , sale (the app knows which belong to income / expense)
+    category          VARCHAR(20)   NOT NULL DEFAULT 'other',
+    note              TEXT,
+    spent_on          DATE          NOT NULL,
+    created_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS expenses_user_day_idx ON expenses (user_id, spent_on);

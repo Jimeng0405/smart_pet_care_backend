@@ -26,6 +26,7 @@ const lostFoundRoutes = require('./routes/lostFound.routes');
 const adoptionsRoutes = require('./routes/adoptions.routes');
 const stripeRoutes = require('./routes/stripe.routes');
 const messagesRoutes = require('./routes/messages.routes');
+const expensesRoutes = require('./routes/expenses.routes');
 
 const app = express();
 
@@ -78,6 +79,8 @@ app.use('/adoptions', adoptionsRoutes);
 app.use('/devices', devicesRoutes);
 // pushes for the chats in Messages (see routes/messages.routes.js)
 app.use('/messages', messagesRoutes);
+// Expenses calendar (Profile)
+app.use('/expenses', expensesRoutes);
 
 // unknown route
 // registered last, so it only runs when no route above matched
