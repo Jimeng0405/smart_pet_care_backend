@@ -22,6 +22,7 @@ const { sittersRouter, sitterRouter } = require('./routes/sitters.routes');
 const reviewsRoutes = require('./routes/reviews.routes');
 const devicesRoutes = require('./routes/devices.routes');
 const placesRoutes = require('./routes/places.routes');
+const adminRoutes = require('./routes/admin.routes');
 const lostFoundRoutes = require('./routes/lostFound.routes');
 const adoptionsRoutes = require('./routes/adoptions.routes');
 const stripeRoutes = require('./routes/stripe.routes');
@@ -70,8 +71,10 @@ app.use('/sitters', sittersRouter);
 app.use('/sitter', sitterRouter);
 // rate a sitter after a completed booking
 app.use('/reviews', reviewsRoutes);
-// vet clinics / pet hotels near a point , from OpenStreetMap (see routes/places.routes.js)
+// vet clinics / pet hotels near a point , from TomTom + the places table (see routes/places.routes.js)
 app.use('/places', placesRoutes);
+// admins only : fix / verify / add / hide places (see routes/admin.routes.js)
+app.use('/admin', adminRoutes);
 // Community : lost pets (see routes/lostFound.routes.js) and stray adoption (see routes/adoptions.routes.js)
 app.use('/lost-found', lostFoundRoutes);
 app.use('/adoptions', adoptionsRoutes);

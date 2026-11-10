@@ -115,7 +115,7 @@ All routes below need `Authorization: Bearer <Firebase ID token>` and a user tha
   (`due_at` differs from it only when that occurrence was rescheduled).
 - `overdue` = due time has passed and not ticked / skipped. One-off reminders from earlier days that
   were never ticked are carried into today as overdue; missed repeating ones are not.
-- Appointments are reminders with `type` appointment (vet visit), vaccination, deworming or grooming; they are left out of `tasks` and `upcoming_appointments` holds the next 3.
+- Appointments are reminders with `type` appointment (vet visit / hotel check-in), vaccination, deworming or grooming. `upcoming_appointments` holds the next 3 after that day; on their own day (and overdue after it, if a one-off) they are in `tasks` so they can be ticked.
 
 ## Reminders
 
@@ -228,7 +228,9 @@ Same auth as above.
 | `POST /sitter/subscription/cancel` / `resume` | Stop / keep renewing at the end of the paid period → my profile |
 | `POST /stripe/webhook` | Stripe events, checked with `STRIPE_WEBHOOK_SECRET` (no sign in) |
 | `GET /sitter/requests` | Bookings made with me as the sitter |
-| `GET /places?type=vet\|hotel&lat&lng&radius=2000\|5000\|10000\|20000` | Vet clinics / pet hotels (OpenStreetMap data) via the Geoapify Places API (`GEOAPIFY_API_KEY`, free key), falling back to the public Overpass servers; cached 24h per ~1 km → `{ elements }` |
+| `GET /places?type=vet\|hotel&lat&lng&radius=2000\|5000\|10000\|20000` | Vet clinics / pet hotels from the `places` table, which the TomTom Search API (`TOMTOM_API_KEY`, free, no card) fills (asked once a day per ~1 km area). Only when TomTom fails and nothing is saved nearby: Geoapify (`GEOAPIFY_API_KEY`) / the public Overpass servers → `{ elements }` (`tags.verified = "yes"` when an admin checked it) |
+| `GET /admin/places?type&q&hidden&page` | Admins only (`npm run make-admin -- <email>`): saved places, 50 a page |
+| `PATCH /admin/places/:id` | `{ verified?, hidden? }` only. Places are never added or edited by hand, all data comes from the API |
 | `POST /devices` / `DELETE /devices` | `{ token, platform }` FCM token of this phone (push) |
 
 ```json

@@ -584,3 +584,38 @@ CREATE TABLE IF NOT EXISTS expenses (
 );
 
 CREATE INDEX IF NOT EXISTS expenses_user_day_idx ON expenses (user_id, spent_on);
+
+-- Admins (the coming admin website) : set with scripts/makeAdmin.js
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- Vet clinics / pet hotels (GET /places). Filled automatically from TomTom searches ,
+-- so the list grows as people search and still works when TomTom is down.
+-- Only API data : nobody adds or types over a place. An admin can only mark one verified
+-- or hide it (hidden , not deleted , so the next TomTom search doesn't bring it back).
+CREATE TABLE IF NOT EXISTS places (
+    id                BIGSERIAL PRIMARY KEY,
+    source            VARCHAR(10)      NOT NULL CHECK (source IN ('tomtom')),
+    -- TomTom's POI id
+    source_id         VARCHAR(100)     NOT NULL,
+    type              VARCHAR(10)      NOT NULL CHECK (type IN ('vet', 'hotel')),
+    name              VARCHAR(200)     NOT NULL,
+    lat               DOUBLE PRECISION NOT NULL,
+    lng               DOUBLE PRECISION NOT NULL,
+    phone             VARCHAR(50),
+    address           TEXT,
+    website           TEXT,
+    -- OpenStreetMap style , exp : "Mo-Fr 09:00-18:00; Sa 09:00-13:00; Su off" or "24/7"
+    opening_hours     TEXT,
+    verified          BOOLEAN          NOT NULL DEFAULT FALSE,
+    hidden            BOOLEAN          NOT NULL DEFAULT FALSE,
+    -- last time TomTom sent it
+    fetched_at        TIMESTAMPTZ,
+    created_at        TIMESTAMPTZ      NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ      NOT NULL DEFAULT NOW(),
+    UNIQUE (source, source_id)
+);
+
+CREATE INDEX IF NOT EXISTS places_type_lat_lng_idx ON places (type, lat, lng);
+-- places v2 : API data only (the first version allowed admin-added places)
+ALTER TABLE places DROP CONSTRAINT IF EXISTS places_source_check;
+ALTER TABLE places ADD CONSTRAINT places_source_check CHECK (source IN ('tomtom'));

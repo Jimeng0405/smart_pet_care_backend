@@ -36,13 +36,14 @@ function parseTaskQuery(query) {
   return { date, tzOffset: tz.tzOffset, petId: pet.petId };
 }
 
-// types done at a clinic / salon : shown under "Upcoming appointments" , not in today's tasks
+// types done at a clinic / salon : shown under "Upcoming appointments" until their day ,
+// then in that day's tasks (tick it there) , like any other reminder
 // (the same types that have a location field on the app's form)
 const APPOINTMENT_TYPES = ['appointment', 'vaccination', 'deworming', 'grooming'];
 
 // GET /tasks?date=today&tz_offset=480&pet_id=1
-// -> { tasks: [...] , upcoming_appointments: [next 3] }
-// tasks = reminders due on that day (appointments excluded) + one-off reminders from
+// -> { tasks: [...] , upcoming_appointments: [next 3 after that day] }
+// tasks = reminders due on that day (appointments too) + one-off reminders from
 // earlier days that were never ticked or skipped (carried forward as overdue).
 // Missed occurrences of repeating reminders are not carried forward, otherwise
 // a daily feeding reminder would pile up.
@@ -57,14 +58,13 @@ async function getTasks(req, res) {
 
   try {
     const reminders = await loadActiveReminders(req.userId, petId);
-    const care = reminders.filter((r) => !APPOINTMENT_TYPES.includes(r.type));
     const appointmentReminders = reminders.filter((r) => APPOINTMENT_TYPES.includes(r.type));
 
     const dayLogs = await loadLogs(req.userId, start, end);
-    const tasks = occurrencesBetween(care, dayLogs, start, end, tzOffset, now);
+    const tasks = occurrencesBetween(reminders, dayLogs, start, end, tzOffset, now);
 
     // one-off reminders from an earlier day that are still waiting
-    const oneOffs = care.filter(
+    const oneOffs = reminders.filter(
       (r) => r.repeat === 'none' && new Date(r.start_at).getTime() < start,
     );
     if (oneOffs.length > 0) {
@@ -85,9 +85,11 @@ async function getTasks(req, res) {
       }
     }
 
-    const upcomingLogs = await loadLogs(req.userId, now, now + 366 * DAY_MS);
+    // after that day : the day's own appointments are already in its tasks
+    const from = Math.max(now, end);
+    const upcomingLogs = await loadLogs(req.userId, from, from + 366 * DAY_MS);
     const appointments = [
-      ...nextPending(appointmentReminders, upcomingLogs, now, tzOffset).values(),
+      ...nextPending(appointmentReminders, upcomingLogs, from, tzOffset).values(),
     ].sort((a, b) => a.due_at.localeCompare(b.due_at));
 
     return res.status(200).json({
