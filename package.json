@@ -13,6 +13,7 @@
     "db:seed-listings": "node scripts/seedListings.js",
     "db:seed-community": "node scripts/seedCommunity.js",
     "db:cleanup-users": "node scripts/cleanupUsers.js",
+    "db:reset": "node scripts/resetTestData.js",
     "make-admin": "node scripts/makeAdmin.js"
   },
   "engines": {
