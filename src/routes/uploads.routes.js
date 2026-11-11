@@ -1,6 +1,6 @@
 // Photo uploads , mounted under /uploads in app.js (next to the static file serving).
 // The app uploads the photos first , then sends the returned paths with
-// POST / PUT /listings , /lost-found or /adoptions.
+// POST / PUT /listings , /lost-found , /adoptions , /pets (photo_url) or PUT /me (avatar).
 
 const crypto = require('crypto');
 const path = require('path');
@@ -8,7 +8,7 @@ const express = require('express');
 const multer = require('multer');
 const verifyFirebaseToken = require('../middleware/verifyFirebaseToken');
 const loadUser = require('../middleware/loadUser');
-const { LISTINGS_DIR, COMMUNITY_DIR } = require('../utils/uploads');
+const { LISTINGS_DIR, COMMUNITY_DIR, PETS_DIR, AVATARS_DIR } = require('../utils/uploads');
 
 // the app already shrinks photos to ~1600px , 8 MB leaves plenty of room
 const MAX_FILE_SIZE = 8 * 1024 * 1024;
@@ -71,6 +71,22 @@ router.post(
   verifyFirebaseToken,
   loadUser,
   photoUploadHandler({ dir: COMMUNITY_DIR, folder: 'community', maxPhotos: 5 }),
+);
+
+// POST /uploads/pet-photo (one photo , field "photos")
+router.post(
+  '/pet-photo',
+  verifyFirebaseToken,
+  loadUser,
+  photoUploadHandler({ dir: PETS_DIR, folder: 'pets', maxPhotos: 1 }),
+);
+
+// POST /uploads/avatar (the profile photo , field "photos")
+router.post(
+  '/avatar',
+  verifyFirebaseToken,
+  loadUser,
+  photoUploadHandler({ dir: AVATARS_DIR, folder: 'avatars', maxPhotos: 1 }),
 );
 
 module.exports = router;

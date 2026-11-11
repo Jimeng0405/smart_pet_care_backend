@@ -2,6 +2,7 @@
 // GET /public/pets/:qrId -> photo , name , details , lost banner , buttons to contact the owner
 
 const pool = require('../config/db');
+const { isPetPhotoPath } = require('../utils/uploads');
 
 // texts of the page , picked from the finder's browser language (Accept-Language)
 const TEXTS = {
@@ -94,8 +95,10 @@ function ageText(dob, t) {
   return [years ? t.years(years) : null, rest ? t.months(rest) : null].filter(Boolean).join(' ');
 }
 
-// only http(s) urls may become an <img src> (photo_url comes from the app)
+// only http(s) urls or our own uploaded files may become an <img src> (photo_url comes from the app)
+// 'uploads/pets/x.jpg' -> '/uploads/pets/x.jpg' , served by this same server
 function safeImageUrl(url) {
+  if (isPetPhotoPath(url)) return `/${url}`;
   return typeof url === 'string' && /^https?:\/\//i.test(url) ? url : null;
 }
 

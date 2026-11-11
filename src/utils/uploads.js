@@ -1,4 +1,4 @@
-// Files uploaded by the app (marketplace listing photos , community post photos) are saved on this server's disk
+// Files uploaded by the app (marketplace listing photos , community post photos , pet photos , profile photos) are saved on this server's disk
 // in <backend>/uploads/... and served at GET /uploads/... (see app.js).
 // The database stores the relative path , exp : 'uploads/listings/3f2a....jpg'
 // so the app can put its own server address in front (emulator / simulator / phone differ).
@@ -12,13 +12,17 @@ const UPLOADS_ROOT = path.join(__dirname, '..', '..', 'uploads');
 const LISTINGS_DIR = path.join(UPLOADS_ROOT, 'listings');
 // lost & found posts + adoption listings
 const COMMUNITY_DIR = path.join(UPLOADS_ROOT, 'community');
+const PETS_DIR = path.join(UPLOADS_ROOT, 'pets');
+// profile photos
+const AVATARS_DIR = path.join(UPLOADS_ROOT, 'avatars');
 
-fs.mkdirSync(LISTINGS_DIR, { recursive: true });
-fs.mkdirSync(COMMUNITY_DIR, { recursive: true });
+for (const dir of [LISTINGS_DIR, COMMUNITY_DIR, PETS_DIR, AVATARS_DIR]) fs.mkdirSync(dir, { recursive: true });
 
 // only our own photo paths are accepted from the app , nothing like '../../.env'
 const LISTING_PHOTO_PATH = /^uploads\/listings\/[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp)$/;
 const COMMUNITY_PHOTO_PATH = /^uploads\/community\/[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp)$/;
+const PET_PHOTO_PATH = /^uploads\/pets\/[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp)$/;
+const AVATAR_PATH = /^uploads\/avatars\/[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp)$/;
 
 function isListingPhotoPath(value) {
   return typeof value === 'string' && LISTING_PHOTO_PATH.test(value);
@@ -28,9 +32,17 @@ function isCommunityPhotoPath(value) {
   return typeof value === 'string' && COMMUNITY_PHOTO_PATH.test(value);
 }
 
+function isPetPhotoPath(value) {
+  return typeof value === 'string' && PET_PHOTO_PATH.test(value);
+}
+
+function isAvatarPath(value) {
+  return typeof value === 'string' && AVATAR_PATH.test(value);
+}
+
 // any photo this server saved
 function isUploadedPhotoPath(value) {
-  return isListingPhotoPath(value) || isCommunityPhotoPath(value);
+  return isListingPhotoPath(value) || isCommunityPhotoPath(value) || isPetPhotoPath(value) || isAvatarPath(value);
 }
 
 function isFullUrl(value) {
@@ -85,8 +97,13 @@ module.exports = {
   UPLOADS_ROOT,
   LISTINGS_DIR,
   COMMUNITY_DIR,
+  PETS_DIR,
+  AVATARS_DIR,
   isListingPhotoPath,
   isCommunityPhotoPath,
+  isPetPhotoPath,
+  isAvatarPath,
+  isFullUrl,
   isAcceptedPhotoUrl,
   isAcceptedCommunityPhotoUrl,
   photoFileExists,

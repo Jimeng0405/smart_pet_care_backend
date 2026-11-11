@@ -6,7 +6,7 @@ const { normalizePhone } = require('../utils/phone');
 const { auth } = require('../config/firebase');
 const { toUserProfile } = require('./auth.controller');
 const { photoUrlsOfUsers } = require('../services/userCleanup');
-const { deleteUploadedPhotos } = require('../utils/uploads');
+const { deleteUploadedPhotos, isAvatarPath, isFullUrl } = require('../utils/uploads');
 const { cancelForDeletedAccount } = require('../services/sitterSubscription');
 
 const CONTACT_CHANNELS = ['call', 'whatsapp', 'email'];
@@ -41,7 +41,7 @@ async function updateMe(req, res) {
   const changes = {};
 
   try {
-    const { rows } = await pool.query('SELECT login_type, phone, contact_channels, notification_settings FROM users WHERE id = $1', [
+    const { rows } = await pool.query('SELECT login_type, phone, avatar, contact_channels, notification_settings FROM users WHERE id = $1', [
       req.userId,
     ]);
     const current = rows[0];
@@ -64,9 +64,11 @@ async function updateMe(req, res) {
     }
 
     if (body.avatar !== undefined) {
-      if (body.avatar !== null && typeof body.avatar !== 'string') return badRequest(res, 'Invalid photo');
+      // a path from POST /uploads/avatar , or a full url (Google photo , older photos)
+      const avatar = body.avatar || null;
+      if (avatar !== null && !isAvatarPath(avatar) && !isFullUrl(avatar)) return badRequest(res, 'Invalid photo');
       // '' instead of NULL , so POST /auth/sync does not bring the Google photo back
-      changes.avatar = body.avatar || '';
+      changes.avatar = avatar || '';
     }
 
     if (body.contact_channels !== undefined) {
@@ -125,6 +127,10 @@ async function updateMe(req, res) {
       [...values, req.userId],
     );
 
+    // the old profile photo file is not used any more
+    if (changes.avatar !== undefined && current.avatar && current.avatar !== changes.avatar) {
+      deleteUploadedPhotos([current.avatar]);
+    }
     return res.status(200).json({ code: 200, msg: 'Profile updated', data: toUserProfile(updated[0]) });
   } catch (err) {
     console.error('updateMe failed:', err);
@@ -133,7 +139,7 @@ async function updateMe(req, res) {
 }
 
 // DELETE /me : remove the user for good , their pets / reminders / logs go with it (ON DELETE CASCADE)
-// and the Firebase account too. The app deletes the profile photo in Firebase Storage first.
+// and the Firebase account too , then the photo files (profile , pets , listings , posts).
 async function deleteMe(req, res) {
   // auth_time = when the user last typed their password / picked the Google account / used an SMS code
   const signedInAgo = Date.now() / 1000 - (req.firebaseUser.auth_time || 0);
@@ -147,7 +153,7 @@ async function deleteMe(req, res) {
     await client.query('BEGIN');
     // first : once the row is gone there is no way to find the subscription to stop it
     await cancelForDeletedAccount(req.userId);
-    // the photo files of my listings / community posts , removed once the rows are gone
+    // the photo files of my profile / pets / listings / community posts , removed once the rows are gone
     const photos = await photoUrlsOfUsers([req.userId], client);
     await client.query('DELETE FROM users WHERE id = $1', [req.userId]);
     try {

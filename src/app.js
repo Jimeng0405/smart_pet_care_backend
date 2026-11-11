@@ -71,7 +71,7 @@ app.use('/reminders', remindersRoutes);
 app.use('/chat', featureGate('petbot'), chatRoutes);
 // Marketplace listings , wishlist , ratings (see routes/listings.routes.js)
 app.use('/listings', featureGate('marketplace'), listingsRoutes);
-// uploaded photos : POST /uploads/listing-photos (or /community-photos) , then GET /uploads/<folder>/<file> serves them
+// uploaded photos : POST /uploads/listing-photos (or /community-photos , /pet-photo , /avatar) , then GET /uploads/<folder>/<file> serves them
 app.use('/uploads', uploadsRoutes);
 // vet / hotel visits saved by the owner , sitter bookings (see routes/bookings.routes.js)
 app.use('/bookings', bookingGate, bookingsRoutes);

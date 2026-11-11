@@ -30,11 +30,16 @@ async function findMissingInFirebase(rows) {
   return missing;
 }
 
-// every photo file of these users : marketplace listings , lost & found posts , adoption listings
+// every photo file of these users : profile photo , pets , marketplace listings , lost & found posts , adoption listings
+// (full urls are skipped by deleteUploadedPhotos , only our own files are removed)
 // (read before the rows are deleted , the image rows go with ON DELETE CASCADE)
 async function photoUrlsOfUsers(userIds, db = pool) {
   const { rows } = await db.query(
-    `SELECT i.url FROM listing_images i JOIN listings l ON l.id = i.listing_id WHERE l.user_id = ANY($1)
+    `SELECT avatar AS url FROM users WHERE id = ANY($1) AND avatar <> ''
+     UNION ALL
+     SELECT photo_url FROM pets WHERE user_id = ANY($1) AND photo_url IS NOT NULL
+     UNION ALL
+     SELECT i.url FROM listing_images i JOIN listings l ON l.id = i.listing_id WHERE l.user_id = ANY($1)
      UNION ALL
      SELECT i.url FROM post_images i JOIN lost_found_posts p ON p.id = i.post_id WHERE p.user_id = ANY($1)
      UNION ALL

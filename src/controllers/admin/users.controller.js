@@ -4,7 +4,10 @@ const fs = require('fs');
 const pool = require('../../config/db');
 const { auth } = require('../../config/firebase');
 const { photoUrlsOfUsers } = require('../../services/userCleanup');
-const { cancelForDeletedAccount } = require('../../services/sitterSubscription');
+const { cancelForDeletedAccount, SITTER_ACTIVE } = require('../../services/sitterSubscription');
+
+// a sitter = has paid : a saved sitter profile alone (payment page not finished) is still a user
+const IS_SITTER = `EXISTS (SELECT 1 FROM sitter_profiles sp WHERE sp.user_id = u.id AND ${SITTER_ACTIVE})`;
 const { deleteUploadedPhotos } = require('../../utils/uploads');
 const { normalizePhone } = require('../../utils/phone');
 const {
@@ -55,8 +58,8 @@ async function listUsers(req, res) {
     w.add('u.login_type = ?', Number(loginType));
   }
   if (role === 'admin') w.add('u.is_admin');
-  else if (role === 'sitter') w.add('EXISTS (SELECT 1 FROM sitter_profiles sp WHERE sp.user_id = u.id)');
-  else if (role === 'user') w.add('NOT u.is_admin AND NOT EXISTS (SELECT 1 FROM sitter_profiles sp WHERE sp.user_id = u.id)');
+  else if (role === 'sitter') w.add(IS_SITTER);
+  else if (role === 'user') w.add(`NOT u.is_admin AND NOT ${IS_SITTER}`);
   else if (role) return badRequest(res, 'Invalid role');
   if (status === 'suspended') w.add('u.suspended');
   else if (status === 'active') w.add('NOT u.suspended');
@@ -72,7 +75,7 @@ async function listUsers(req, res) {
     const offsetParam = w.push(offset);
     const { rows } = await pool.query(
       `SELECT ${USER_FIELDS},
-              EXISTS (SELECT 1 FROM sitter_profiles sp WHERE sp.user_id = u.id) AS is_sitter,
+              ${IS_SITTER} AS is_sitter,
               (SELECT COUNT(*)::int FROM pets p WHERE p.user_id = u.id) AS pet_count
          FROM users u ${w.sql()}
         ORDER BY u.created_at DESC
@@ -135,7 +138,8 @@ async function getUser(req, res) {
         [id],
       ),
       pool.query(
-        `SELECT id, subscription_status, subscription_period_end, hidden FROM sitter_profiles WHERE user_id = $1`,
+        `SELECT sp.id, sp.subscription_status, sp.subscription_period_end, sp.hidden, ${SITTER_ACTIVE} AS active
+           FROM sitter_profiles sp WHERE sp.user_id = $1`,
         [id],
       ),
     ]);

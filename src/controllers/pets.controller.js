@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const os = require('os');
 const pool = require('../config/db');
+const { isPetPhotoPath, isFullUrl, deleteUploadedPhotos } = require('../utils/uploads');
 
 const SPECIES = ['dog', 'cat', 'rabbit', 'hamster', 'other'];
 const GENDERS = ['male', 'female', 'unknown'];
@@ -150,8 +151,10 @@ function parsePetBody(body, partial) {
     changes.weight_kg = Math.round(weight * 100) / 100;
   }
   if (has('photo_url')) {
-    if (body.photo_url !== null && typeof body.photo_url !== 'string') return { error: 'Invalid photo' };
-    changes.photo_url = body.photo_url || null;
+    // a path from POST /uploads/pet-photo , or a full url (older photos)
+    const url = body.photo_url || null;
+    if (url !== null && !isPetPhotoPath(url) && !isFullUrl(url)) return { error: 'Invalid photo' };
+    changes.photo_url = url;
   }
   if (has('lost')) {
     if (typeof body.lost !== 'boolean') return { error: 'Invalid lost mode' };
@@ -231,6 +234,8 @@ async function updatePet(req, res) {
   if (columns.length === 0) return badRequest(res, 'Nothing to update');
 
   try {
+    const old = await loadPet(req.userId, petId);
+    if (!old) return notFound(res);
     const setSql = columns.map((column, i) => `${column} = $${i + 1}`).join(', ');
     const { rowCount } = await pool.query(
       `UPDATE pets SET ${setSql}, updated_at = NOW()
@@ -238,6 +243,10 @@ async function updatePet(req, res) {
       [...columns.map((column) => parsed.changes[column]), petId, req.userId],
     );
     if (rowCount === 0) return notFound(res);
+    // the old photo file is not used any more
+    if ('photo_url' in parsed.changes && old.photo_url && old.photo_url !== parsed.changes.photo_url) {
+      deleteUploadedPhotos([old.photo_url]);
+    }
     const pet = await loadPet(req.userId, petId);
     return res.status(200).json({ code: 200, msg: 'Pet updated', data: toPet(pet, req) });
   } catch (err) {
@@ -246,13 +255,17 @@ async function updatePet(req, res) {
 }
 
 // DELETE /pets/:id : the pet , its reminders and vaccinations (ON DELETE CASCADE)
-// the app deletes the photo in Firebase Storage , the QR page then says "not found"
+// and its photo file , the QR page then says "not found"
 async function deletePet(req, res) {
   const petId = parseId(req.params.id);
   if (!petId) return notFound(res);
   try {
-    const { rowCount } = await pool.query('DELETE FROM pets WHERE id = $1 AND user_id = $2', [petId, req.userId]);
-    if (rowCount === 0) return notFound(res);
+    const { rows } = await pool.query('DELETE FROM pets WHERE id = $1 AND user_id = $2 RETURNING photo_url', [
+      petId,
+      req.userId,
+    ]);
+    if (rows.length === 0) return notFound(res);
+    if (rows[0].photo_url) deleteUploadedPhotos([rows[0].photo_url]);
     return res.status(200).json({ code: 200, msg: 'Pet deleted', data: null });
   } catch (err) {
     return serverError(res, 'deletePet', err);
