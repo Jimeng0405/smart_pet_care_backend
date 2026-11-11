@@ -91,7 +91,7 @@ async function browseAnimals(req, res) {
   const { page, limit } = parsePaging(req.query);
 
   const params = [];
-  const where = ["a.status = 'available'"];
+  const where = ["a.status = 'available'", 'NOT a.hidden'];
   let distanceColumn = 'NULL::float AS distance_km';
   let order = 'a.created_at DESC, a.id DESC';
 
@@ -193,6 +193,12 @@ async function getAnimal(req, res) {
   const id = parseId(req.params.id);
   if (!id) return notFound(res, NOT_FOUND);
   try {
+    // hidden on the admin website : only the owner still sees it
+    const { rowCount: hidden } = await pool.query(
+      'SELECT 1 FROM adoption_animals WHERE id = $1 AND hidden AND user_id <> $2',
+      [id, req.userId],
+    );
+    if (hidden) return notFound(res, NOT_FOUND);
     const detail = await loadDetail(id, req.userId);
     if (!detail) return notFound(res, NOT_FOUND);
     return res.status(200).json({ code: 200, msg: 'OK', data: detail });

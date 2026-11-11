@@ -72,7 +72,8 @@ function toSitter(row, origin = null) {
 // GET /sitters?lat=3.1&lng=101.6&q=subang&service=walking&animal=dog&max_price=50&min_rating=4
 // -> subscribed sitters (not yourself) , nearest first when lat / lng are sent , else best rated
 async function listSitters(req, res) {
-  const where = [SITTER_ACTIVE, 'sp.user_id <> $1'];
+  // hidden = removed from the list by an admin
+  const where = [SITTER_ACTIVE, 'NOT sp.hidden', 'sp.user_id <> $1'];
   const params = [req.userId];
   const add = (sql, value) => {
     params.push(value);
@@ -153,7 +154,7 @@ async function getSitter(req, res) {
   try {
     // your own profile is visible without a subscription
     const { rows } = await pool.query(
-      `${SITTER_SELECT} WHERE sp.id = $1 AND (${SITTER_ACTIVE} OR sp.user_id = $2)`,
+      `${SITTER_SELECT} WHERE sp.id = $1 AND ((${SITTER_ACTIVE} AND NOT sp.hidden) OR sp.user_id = $2)`,
       [id, req.userId],
     );
     if (rows.length === 0) return notFound(res, 'Sitter not found');

@@ -11,13 +11,20 @@ async function loadUser(req, res, next) {
     return res.status(403).json({ code: 403, msg: 'Please verify your email address first', data: null });
   }
   try {
-    const { rows } = await pool.query('SELECT id FROM users WHERE firebase_uid = $1', [
+    const { rows } = await pool.query('SELECT id, suspended, suspended_reason FROM users WHERE firebase_uid = $1', [
       req.firebaseUser.uid,
     ]);
 
     // signed in to Firebase but never called POST /auth/sync
     if (rows.length === 0) {
       return res.status(403).json({ code: 403, msg: 'User not found. Please sign in again', data: null });
+    }
+
+    // suspended on the admin website : refused at once (the Firebase account is disabled too ,
+    // but a token that was already given out stays valid for up to an hour)
+    if (rows[0].suspended) {
+      const reason = rows[0].suspended_reason ? `: ${rows[0].suspended_reason}` : '';
+      return res.status(403).json({ code: 403, msg: `Your account has been suspended${reason}`, data: null });
     }
 
     // BIGSERIAL comes back as a string from pg

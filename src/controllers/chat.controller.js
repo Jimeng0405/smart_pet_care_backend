@@ -3,7 +3,7 @@
 // Flow of POST /chat/messages :
 //   1. a tapped suggestion (faq_id) or a typed question that matches an FAQ
 //      -> the prepared answer from the faqs table , no AI call , not counted
-//   2. otherwise -> Gemini , counted in chat_usage (DAILY_AI_LIMIT per local day)
+//   2. otherwise -> Gemini , counted in chat_usage (ai.daily_limit per local day , admin settings)
 // Messages are only saved once there is an answer , so when the AI is down
 // nothing half done is left in the history and the app can simply send it again.
 
@@ -11,19 +11,19 @@ const pool = require('../config/db');
 const { askGemini, AiUnavailableError } = require('../services/gemini');
 const { findFaq } = require('../utils/faqMatch');
 const { localToday, parseTzOffset } = require('../utils/occurrences');
+const { getSettings } = require('../services/settings');
 
-const DAILY_AI_LIMIT = 30;
 const MAX_MESSAGE_LENGTH = 1000;
 const TITLE_LENGTH = 40;
 // a renamed title , the column is VARCHAR(80)
 const MAX_TITLE_LENGTH = 80;
-// how many suggested questions the app shows
-const SUGGESTED_COUNT = 5;
 // how many earlier messages Gemini sees , keeps the request small
 const HISTORY_FOR_AI = 20;
 
 const AI_DOWN_MSG = 'Sorry, the AI assistant is temporarily unavailable. Please try again later.';
-const LIMIT_MSG = `You have used all ${DAILY_AI_LIMIT} AI questions for today. Suggested questions still work, or come back tomorrow.`;
+// the daily limit , number of suggestions and the AI switch come from the admin website (services/settings.js)
+const limitMsg = (limit) =>
+  `You have used all ${limit} AI questions for today. Suggested questions still work, or come back tomorrow.`;
 
 function serverError(res, where, err) {
   console.error(`${where} failed:`, err);
@@ -95,20 +95,21 @@ async function usedToday(userId, day) {
   return rows[0]?.ai_count || 0;
 }
 
-function usage(used) {
-  return { limit: DAILY_AI_LIMIT, used, remaining: Math.max(0, DAILY_AI_LIMIT - used) };
+function usage(used, limit) {
+  return { limit, used, remaining: Math.max(0, limit - used) };
 }
 
-// GET /chat/faqs?tz_offset=480 -> SUGGESTED_COUNT random suggested questions + today's AI usage
+// GET /chat/faqs?tz_offset=480 -> ai.suggested_count random suggested questions + today's AI usage
 // a new random set every call (new chat , reopening the tab)
 async function listFaqs(req, res) {
   const tz = parseTzOffset(req.query.tz_offset);
   if (tz.error) return res.status(400).json({ code: 400, msg: tz.error, data: null });
 
   try {
+    const { ai } = await getSettings();
     const { rows: faqs } = await pool.query(
       'SELECT id, question FROM faqs WHERE is_active ORDER BY random() LIMIT $1',
-      [SUGGESTED_COUNT],
+      [ai.suggested_count],
     );
     const used = await usedToday(req.userId, localToday(tz.tzOffset));
     return res.status(200).json({
@@ -117,7 +118,7 @@ async function listFaqs(req, res) {
       data: {
         // the answer stays on the server , it comes back when the chip is tapped
         faqs: faqs.map((f) => ({ id: Number(f.id), question: f.question })),
-        usage: usage(used),
+        usage: usage(used, ai.daily_limit),
       },
     });
   } catch (err) {
@@ -248,6 +249,7 @@ async function sendMessage(req, res) {
   const today = localToday(tz.tzOffset);
 
   try {
+    const { ai } = await getSettings();
     // ---- which conversation ----
     let conversation = null;
     if (conversationId) {
@@ -279,8 +281,14 @@ async function sendMessage(req, res) {
       source = 'faq';
     } else {
       // ---- 2. ask the AI ----
-      if (used >= DAILY_AI_LIMIT) {
-        return res.status(429).json({ code: 429, msg: LIMIT_MSG, data: { usage: usage(used) } });
+      // PetBot AI switched off on the admin website : only prepared answers work
+      if (!ai.enabled) {
+        return res.status(503).json({ code: 503, msg: ai.fallback_message, data: null });
+      }
+      if (used >= ai.daily_limit) {
+        return res
+          .status(429)
+          .json({ code: 429, msg: limitMsg(ai.daily_limit), data: { usage: usage(used, ai.daily_limit) } });
       }
 
       let history = [];
@@ -364,7 +372,7 @@ async function sendMessage(req, res) {
         conversation: toConversation(conversation),
         user_message: toMessage(userRow),
         reply: toMessage(replyRow),
-        usage: usage(used),
+        usage: usage(used, ai.daily_limit),
       },
     });
   } catch (err) {

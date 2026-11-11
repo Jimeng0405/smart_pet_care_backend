@@ -353,7 +353,7 @@ async function checkSitterBooking(client, userId, b, pets) {
   const { rows } = await client.query(
     `SELECT sp.id, sp.user_id, sp.animal_types, u.name, u.firebase_uid
        FROM sitter_profiles sp JOIN users u ON u.id = sp.user_id
-      WHERE sp.id = $1 AND ${SITTER_ACTIVE}`,
+      WHERE sp.id = $1 AND ${SITTER_ACTIVE} AND NOT sp.hidden`,
     [b.sitterId],
   );
   const sitter = rows[0];

@@ -107,7 +107,8 @@ async function browseListings(req, res) {
   if (condition && !CONDITIONS.includes(condition)) return bad(res, 'Invalid condition');
 
   const params = [req.userId];
-  const where = ["l.status = 'active'"];
+  // hidden = removed from browse by an admin
+  const where = ["l.status = 'active'", 'NOT l.hidden'];
   if (q) {
     // escape LIKE wildcards typed by the user
     params.push(`%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
@@ -175,7 +176,7 @@ async function myFavourites(req, res) {
       `SELECT ${CARD_COLUMNS}
          FROM favourites fav
          JOIN listings l ON l.id = fav.listing_id
-        WHERE fav.user_id = $1
+        WHERE fav.user_id = $1 AND NOT l.hidden
         ORDER BY fav.created_at DESC`,
       [req.userId],
     );
@@ -246,6 +247,12 @@ async function getListing(req, res) {
   const id = parseId(req.params.id);
   if (!id) return notFound(res);
   try {
+    // hidden on the admin website : only the owner still sees it
+    const { rowCount: hidden } = await pool.query(
+      'SELECT 1 FROM listings WHERE id = $1 AND hidden AND user_id <> $2',
+      [id, req.userId],
+    );
+    if (hidden) return notFound(res);
     const detail = await loadDetail(id, req.userId);
     if (!detail) return notFound(res);
     return res.status(200).json({ code: 200, msg: 'OK', data: detail });

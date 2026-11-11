@@ -28,6 +28,7 @@ const adoptionsRoutes = require('./routes/adoptions.routes');
 const stripeRoutes = require('./routes/stripe.routes');
 const messagesRoutes = require('./routes/messages.routes');
 const expensesRoutes = require('./routes/expenses.routes');
+const { maintenanceGate, featureGate, bookingGate } = require('./middleware/appGate');
 
 const app = express();
 
@@ -43,8 +44,18 @@ app.get('/', (req, res) => {
   res.json({ code: 200, msg: 'Smart Pet Care API is running', data: null });
 });
 
+// admins only : the admin website (see routes/admin.routes.js) , never blocked by maintenance
+app.use('/admin', adminRoutes);
 // no sign in : the page behind a pet's QR tag (see routes/publicPets.routes.js)
 app.use('/public', publicPetsRoutes);
+// public share page of a listing , opens the app (see routes/public.routes.js)
+app.use('/l', publicRoutes);
+// uploaded photos are still served during maintenance
+app.use('/uploads', express.static(UPLOADS_ROOT, { maxAge: '7d', index: false }));
+
+// maintenance mode (admin website > Settings) : every route below answers 503 + the message
+app.use(maintenanceGate);
+
 // all authentication endpoints live under /auth (see routes/auth.routes.js)
 app.use('/auth', authRoutes);
 // the signed in user's profile & settings (see routes/me.routes.js)
@@ -55,35 +66,31 @@ app.use('/pets', petsRoutes);
 app.use('/tasks', tasksRoutes);
 // create & manage reminders , calendar , history (see routes/reminders.routes.js)
 app.use('/reminders', remindersRoutes);
+// featureGate : a section the admin switched off answers 503 + the admin's message
 // PetBot , the AI pet care assistant (see routes/chat.routes.js)
-app.use('/chat', chatRoutes);
+app.use('/chat', featureGate('petbot'), chatRoutes);
 // Marketplace listings , wishlist , ratings (see routes/listings.routes.js)
-app.use('/listings', listingsRoutes);
+app.use('/listings', featureGate('marketplace'), listingsRoutes);
 // uploaded photos : POST /uploads/listing-photos (or /community-photos) , then GET /uploads/<folder>/<file> serves them
 app.use('/uploads', uploadsRoutes);
-app.use('/uploads', express.static(UPLOADS_ROOT, { maxAge: '7d', index: false }));
-// public share page of a listing , opens the app (see routes/public.routes.js)
-app.use('/l', publicRoutes);
 // vet / hotel visits saved by the owner , sitter bookings (see routes/bookings.routes.js)
-app.use('/bookings', bookingsRoutes);
+app.use('/bookings', bookingGate, bookingsRoutes);
 // browse sitters , and my own sitter profile (see routes/sitters.routes.js)
-app.use('/sitters', sittersRouter);
-app.use('/sitter', sitterRouter);
+app.use('/sitters', featureGate('sitters'), sittersRouter);
+app.use('/sitter', featureGate('sitters'), sitterRouter);
 // rate a sitter after a completed booking
-app.use('/reviews', reviewsRoutes);
+app.use('/reviews', featureGate('sitters'), reviewsRoutes);
 // vet clinics / pet hotels near a point , from TomTom + the places table (see routes/places.routes.js)
-app.use('/places', placesRoutes);
-// admins only : fix / verify / add / hide places (see routes/admin.routes.js)
-app.use('/admin', adminRoutes);
+app.use('/places', featureGate('vets_hotels'), placesRoutes);
 // Community : lost pets (see routes/lostFound.routes.js) and stray adoption (see routes/adoptions.routes.js)
-app.use('/lost-found', lostFoundRoutes);
-app.use('/adoptions', adoptionsRoutes);
+app.use('/lost-found', featureGate('lost_found'), lostFoundRoutes);
+app.use('/adoptions', featureGate('adoption'), adoptionsRoutes);
 // FCM tokens for push notifications
 app.use('/devices', devicesRoutes);
 // pushes for the chats in Messages (see routes/messages.routes.js)
 app.use('/messages', messagesRoutes);
 // Expenses calendar (Profile)
-app.use('/expenses', expensesRoutes);
+app.use('/expenses', featureGate('expenses'), expensesRoutes);
 
 // unknown route
 // registered last, so it only runs when no route above matched

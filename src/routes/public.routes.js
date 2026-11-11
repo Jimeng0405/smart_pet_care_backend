@@ -85,7 +85,7 @@ router.get('/:id', async (req, res) => {
     const { rows } = await pool.query(
       `SELECT l.id, l.title, l.description, l.price, l.original_price, l.location, l.status, l.condition,
               (SELECT i.url FROM listing_images i WHERE i.listing_id = l.id ORDER BY i.sort_order, i.id LIMIT 1) AS cover_url
-         FROM listings l WHERE l.id = $1`,
+         FROM listings l WHERE l.id = $1 AND NOT l.hidden`,
       [id],
     );
     if (rows.length === 0) {

@@ -194,7 +194,8 @@ INSERT INTO listing_categories (slug, name, sort_order) VALUES
     ('beds',              'Beds',               4),
     ('feeding_equipment', 'Feeding Equipment',  5),
     ('others',            'Others',             6)
-ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, sort_order = EXCLUDED.sort_order;
+-- DO NOTHING : the admin website renames / reorders categories , running this again keeps those changes
+ON CONFLICT (slug) DO NOTHING;
 
 -- one item for sale , listings never expire (removed from the spec on purpose)
 CREATE TABLE IF NOT EXISTS listings (
@@ -619,3 +620,41 @@ CREATE INDEX IF NOT EXISTS places_type_lat_lng_idx ON places (type, lat, lng);
 -- places v2 : API data only (the first version allowed admin-added places)
 ALTER TABLE places DROP CONSTRAINT IF EXISTS places_source_check;
 ALTER TABLE places ADD CONSTRAINT places_source_check CHECK (source IN ('tomtom'));
+
+-- ---------------------------------------------------------------------------
+-- Admin website : suspend users , hide content , app settings
+-- ---------------------------------------------------------------------------
+
+-- suspended by an admin : Firebase account disabled + every API request refused (loadUser)
+ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended        BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended_reason TEXT;
+
+-- every suspend / reactivate , for the history on the admin user page
+CREATE TABLE IF NOT EXISTS user_status_logs (
+    id                BIGSERIAL PRIMARY KEY,
+    user_id           BIGINT       NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    action            VARCHAR(12)  NOT NULL CHECK (action IN ('suspended', 'reactivated')),
+    reason            TEXT,
+    -- the admin who did it
+    admin_id          BIGINT       REFERENCES users (id) ON DELETE SET NULL,
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS user_status_logs_user_id_idx ON user_status_logs (user_id, created_at DESC);
+
+-- hidden by an admin : gone from browse / search / detail for everyone except the owner
+ALTER TABLE listings         ADD COLUMN IF NOT EXISTS hidden BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE lost_found_posts ADD COLUMN IF NOT EXISTS hidden BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE adoption_animals ADD COLUMN IF NOT EXISTS hidden BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE sitter_profiles  ADD COLUMN IF NOT EXISTS hidden BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- settings the admin website changes and the backend reads (see src/services/settings.js)
+--   ai          : { enabled , daily_limit , suggested_count , fallback_message }
+--   features    : { marketplace: { enabled , message } , sitters , vets_hotels , lost_found , adoption , petbot , expenses }
+--   maintenance : { enabled , message }
+CREATE TABLE IF NOT EXISTS app_settings (
+    key               VARCHAR(50)  PRIMARY KEY,
+    value             JSONB        NOT NULL,
+    updated_by        BIGINT       REFERENCES users (id) ON DELETE SET NULL,
+    updated_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);

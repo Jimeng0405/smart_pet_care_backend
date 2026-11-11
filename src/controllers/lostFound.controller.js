@@ -76,7 +76,7 @@ async function browsePosts(req, res) {
   const { page, limit } = parsePaging(req.query);
 
   const params = [];
-  const where = ["p.status = 'active'", `p.created_at > NOW() - INTERVAL '${EXPIRY_DAYS} days'`];
+  const where = ["p.status = 'active'", 'NOT p.hidden', `p.created_at > NOW() - INTERVAL '${EXPIRY_DAYS} days'`];
   let distanceColumn = 'NULL::float AS distance_km';
   let order = 'p.last_seen_at DESC, p.id DESC';
 
@@ -164,6 +164,12 @@ async function getPost(req, res) {
   const id = parseId(req.params.id);
   if (!id) return notFound(res, NOT_FOUND);
   try {
+    // hidden on the admin website : only the owner still sees it
+    const { rowCount: hidden } = await pool.query(
+      'SELECT 1 FROM lost_found_posts WHERE id = $1 AND hidden AND user_id <> $2',
+      [id, req.userId],
+    );
+    if (hidden) return notFound(res, NOT_FOUND);
     const detail = await loadDetail(id, req.userId);
     if (!detail) return notFound(res, NOT_FOUND);
     return res.status(200).json({ code: 200, msg: 'OK', data: detail });

@@ -9,6 +9,7 @@ const TYPES = ['vet', 'hotel'];
 const FIELDS =
   'id, source, source_id, type, name, lat, lng, phone, address, website, opening_hours, verified, hidden, fetched_at, created_at, updated_at';
 const PAGE_SIZE = 50;
+const MAX_PAGE_SIZE = 1000;
 
 // what an admin may change : only flags , never the data (it always comes from TomTom)
 function readFlags(body) {
@@ -38,15 +39,25 @@ async function listPlaces(req, res) {
     params.push(req.query.hidden === 'true');
     where.push(`hidden = $${params.length}`);
   }
+  if (req.query.verified !== undefined) {
+    params.push(req.query.verified === 'true');
+    where.push(`verified = $${params.length}`);
+  }
   const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+  // ?page_size= : the website's map and CSV export ask for big pages
+  const pageSize = Math.min(MAX_PAGE_SIZE, Math.max(1, Number.parseInt(req.query.page_size, 10) || PAGE_SIZE));
   const sqlWhere = where.length ? `WHERE ${where.join(' AND ')}` : '';
   try {
     const { rows } = await pool.query(
-      `SELECT ${FIELDS} FROM places ${sqlWhere} ORDER BY name LIMIT ${PAGE_SIZE} OFFSET ${(page - 1) * PAGE_SIZE}`,
+      `SELECT ${FIELDS} FROM places ${sqlWhere} ORDER BY name LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
       params,
     );
     const count = await pool.query(`SELECT COUNT(*)::int AS total FROM places ${sqlWhere}`, params);
-    return res.status(200).json({ code: 200, msg: 'OK', data: { places: rows, total: count.rows[0].total, page } });
+    return res.status(200).json({
+      code: 200,
+      msg: 'OK',
+      data: { places: rows, items: rows, total: count.rows[0].total, page, page_size: pageSize },
+    });
   } catch (err) {
     return serverError(res, 'admin listPlaces', err);
   }
