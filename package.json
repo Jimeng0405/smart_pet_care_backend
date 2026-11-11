@@ -12,6 +12,7 @@
     "db:seed-faqs": "node scripts/seedFaqs.js",
     "db:seed-listings": "node scripts/seedListings.js",
     "db:seed-community": "node scripts/seedCommunity.js",
+    "db:seed-test": "node scripts/seedTestData.js",
     "db:cleanup-users": "node scripts/cleanupUsers.js",
     "db:reset": "node scripts/resetTestData.js",
     "make-admin": "node scripts/makeAdmin.js"
