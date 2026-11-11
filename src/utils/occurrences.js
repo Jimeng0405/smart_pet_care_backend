@@ -160,12 +160,23 @@ function occurrencesBetween(reminders, logs, from, to, tzOffset, now) {
 // first occurrence of each reminder that is still waiting (not done / skipped) from `now` on
 // looks up to a year ahead , returns Map(reminder id -> task)
 function nextPending(reminders, logs, now, tzOffset) {
-  const tasks = occurrencesBetween(reminders, logs, now, now + 366 * DAY_MS, tzOffset, now);
+  const end = now + 366 * DAY_MS;
+  const tasks = occurrencesBetween(reminders, logs, now, end, tzOffset, now);
   const next = new Map();
   for (const task of tasks) {
     if (task.status === 'pending' && !next.has(task.reminder_id)) {
       next.set(task.reminder_id, task);
     }
+  }
+
+  // a reminder that only starts after that year (exp : a vaccination due in 13 months)
+  // has nothing in the window , its first occurrence is still its next one
+  // (nothing can be logged that far ahead , so no logs are needed)
+  for (const reminder of reminders) {
+    const first = new Date(reminder.start_at).getTime();
+    if (next.has(Number(reminder.id)) || first < end) continue;
+    const [task] = occurrencesBetween([reminder], [], first, first + 366 * DAY_MS, tzOffset, now);
+    if (task) next.set(task.reminder_id, task);
   }
   return next;
 }
