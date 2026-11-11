@@ -25,12 +25,12 @@ const PET_FIELDS = `p.id, p.user_id, p.name, p.species, p.breed, p.gender, to_ch
 async function listPets(req, res) {
   const { q, species, owner } = req.query;
   const w = where();
-  if (q) w.add('(p.name ILIKE ? OR p.breed ILIKE ?)', likeParam(q), likeParam(q));
+  if (q) w.add('p.name ILIKE ?', likeParam(q));
   if (species) {
     if (!SPECIES.includes(species)) return badRequest(res, 'Invalid species');
     w.add('p.species = ?', species);
   }
-  if (owner) w.add('(u.name ILIKE ? OR u.email ILIKE ?)', likeParam(owner), likeParam(owner));
+  if (owner) w.add('u.name ILIKE ?', likeParam(owner));
   const { page, pageSize, limit, offset } = paging(req.query);
   const from = 'FROM pets p JOIN users u ON u.id = p.user_id';
   try {
