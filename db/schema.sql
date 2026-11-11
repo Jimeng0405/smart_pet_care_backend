@@ -650,7 +650,7 @@ ALTER TABLE sitter_profiles  ADD COLUMN IF NOT EXISTS hidden BOOLEAN NOT NULL DE
 
 -- settings the admin website changes and the backend reads (see src/services/settings.js)
 --   ai          : { enabled , daily_limit , suggested_count , fallback_message }
---   features    : { marketplace: { enabled , message } , sitters , vets_hotels , lost_found , adoption , petbot , expenses }
+--   features    : { marketplace: { enabled , message } , bookings , lost_found , adoption , petbot , expenses }
 --   maintenance : { enabled , message }
 CREATE TABLE IF NOT EXISTS app_settings (
     key               VARCHAR(50)  PRIMARY KEY,

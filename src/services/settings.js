@@ -5,7 +5,8 @@
 const pool = require('../config/db');
 
 // the sections the admin can switch off (see middleware/appGate.js for the routes of each)
-const FEATURES = ['marketplace', 'sitters', 'vets_hotels', 'lost_found', 'adoption', 'petbot', 'expenses'];
+// bookings = pet sitters + vet clinics / pet hotels + the bookings already made (one switch)
+const FEATURES = ['marketplace', 'bookings', 'lost_found', 'adoption', 'petbot', 'expenses'];
 
 const DEFAULTS = {
   ai: {

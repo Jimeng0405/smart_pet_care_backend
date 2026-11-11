@@ -28,12 +28,11 @@ function featureGate(name) {
   };
 }
 
-// POST /bookings : sitter bookings belong to "sitters" , vet / hotel visits to "vets_hotels"
-async function bookingGate(req, res, next) {
-  if (req.method !== 'POST' || req.path !== '/') return next();
-  const name = req.body?.type === 'sitter' ? 'sitters' : ['vet', 'hotel'].includes(req.body?.type) ? 'vets_hotels' : null;
-  if (!name) return next();
-  return featureGate(name)(req, res, next);
+// GET /app-status : what is switched off , so the app can show a full page notice
+// (never blocked itself : it sits before maintenanceGate in app.js)
+async function appStatus(req, res) {
+  const { maintenance, features } = await getSettings();
+  return res.json({ code: 200, msg: 'ok', data: { maintenance, features } });
 }
 
-module.exports = { maintenanceGate, featureGate, bookingGate };
+module.exports = { maintenanceGate, featureGate, appStatus };

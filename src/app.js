@@ -28,7 +28,7 @@ const adoptionsRoutes = require('./routes/adoptions.routes');
 const stripeRoutes = require('./routes/stripe.routes');
 const messagesRoutes = require('./routes/messages.routes');
 const expensesRoutes = require('./routes/expenses.routes');
-const { maintenanceGate, featureGate, bookingGate } = require('./middleware/appGate');
+const { maintenanceGate, featureGate, appStatus } = require('./middleware/appGate');
 
 const app = express();
 
@@ -53,6 +53,9 @@ app.use('/l', publicRoutes);
 // uploaded photos are still served during maintenance
 app.use('/uploads', express.static(UPLOADS_ROOT, { maxAge: '7d', index: false }));
 
+// maintenance + switched off sections , the app asks this to show its full page notices
+app.get('/app-status', appStatus);
+
 // maintenance mode (admin website > Settings) : every route below answers 503 + the message
 app.use(maintenanceGate);
 
@@ -74,14 +77,14 @@ app.use('/listings', featureGate('marketplace'), listingsRoutes);
 // uploaded photos : POST /uploads/listing-photos (or /community-photos , /pet-photo , /avatar) , then GET /uploads/<folder>/<file> serves them
 app.use('/uploads', uploadsRoutes);
 // vet / hotel visits saved by the owner , sitter bookings (see routes/bookings.routes.js)
-app.use('/bookings', bookingGate, bookingsRoutes);
+app.use('/bookings', featureGate('bookings'), bookingsRoutes);
 // browse sitters , and my own sitter profile (see routes/sitters.routes.js)
-app.use('/sitters', featureGate('sitters'), sittersRouter);
-app.use('/sitter', featureGate('sitters'), sitterRouter);
+app.use('/sitters', featureGate('bookings'), sittersRouter);
+app.use('/sitter', featureGate('bookings'), sitterRouter);
 // rate a sitter after a completed booking
-app.use('/reviews', featureGate('sitters'), reviewsRoutes);
+app.use('/reviews', featureGate('bookings'), reviewsRoutes);
 // vet clinics / pet hotels near a point , from TomTom + the places table (see routes/places.routes.js)
-app.use('/places', featureGate('vets_hotels'), placesRoutes);
+app.use('/places', featureGate('bookings'), placesRoutes);
 // Community : lost pets (see routes/lostFound.routes.js) and stray adoption (see routes/adoptions.routes.js)
 app.use('/lost-found', featureGate('lost_found'), lostFoundRoutes);
 app.use('/adoptions', featureGate('adoption'), adoptionsRoutes);
