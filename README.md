@@ -13,6 +13,23 @@ then the app calls `POST /auth/sync` to create / update their row in the `users`
 5. `npm run db:init` to create the tables (safe to run again , it also upgrades an older database)
 6. `npm run dev` (port 8000)
 
+## Reset & test data
+
+| Command | What it does |
+| --- | --- |
+| `npm run db:seed-test -- --fresh` | Deletes all app data but **keeps the accounts** (and categories, FAQs, places, settings), then fills every account with test data. Use this to start testing over |
+| `npm run db:seed-test` | Adds test data to every signed-in account. Needs at least 4 accounts and refuses if there is already app data |
+| `npm run db:reset` | Only lists what would be deleted (nothing is deleted) |
+| `npm run db:reset -- --yes` | Deletes **everything, including every account** (Firebase Auth, Storage, Firestore chats, all PostgreSQL tables except categories / FAQs, uploaded photos) |
+
+To wipe everything and start from zero:
+
+```bash
+npm run db:reset -- --yes
+# sign up / sign in with at least 4 accounts in the app
+npm run db:seed-test
+```
+
 ## POST /auth/register
 
 Called by the Register page right after an email & password sign up (before the email is verified).
